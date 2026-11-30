@@ -6,7 +6,7 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 import numpy as np
 
@@ -26,20 +26,24 @@ PLAY_TICK_MS = 15
 
 HELP = ("Space play/pause · ←/→ frame · ⇧←/→ ±10 · scroll/pinch zoom · "
         "drag pan · ⇧drag zoom rect · f fit")
+OPEN_HINT = "No file loaded — use Open… (⌘O / Ctrl+O) to load an SVO2 file."
 VIEW_MODES = (("side_by_side", "Side by side"), ("left", "Left"), ("right", "Right"))
 
 
 class Viewer:
     """Main window: image canvas with zoom/pan, playback, timeline, time display."""
 
-    def __init__(self, root: tk.Tk, path: str, cache_mb: int, prefetch: int) -> None:
+    def __init__(
+        self, root: tk.Tk, path: str | None, cache_mb: int, prefetch: int
+    ) -> None:
         self.root = root
-        root.title(f"SVO2 Viewer — {Path(path).name}")
+        root.title("SVO2 Viewer")
         root.geometry("1280x720")
         root.configure(bg=BG)
 
-        self.source = FrameSource(
-            path, max_cache_bytes=cache_mb << 20, prefetch=prefetch)
+        self._cache_mb = cache_mb
+        self._prefetch = prefetch
+        self.source: FrameSource | None = None
         self.frame = None               # currently displayed DecodedFrame
         self.target = 0                 # requested frame index
         self.frame_count = 0
@@ -60,9 +64,12 @@ class Viewer:
 
         self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0, cursor="tcross")
         toolbar = ttk.Frame(root)
+        ttk.Button(
+            toolbar, text="Open…", width=7, takefocus=0, command=self._on_open,
+        ).pack(side="left", padx=(8, 12), pady=3)
         self.play_button = ttk.Button(
             toolbar, text="▶ Play", width=8, takefocus=0, command=self.toggle_play)
-        self.play_button.pack(side="left", padx=(8, 12), pady=3)
+        self.play_button.pack(side="left", padx=(0, 12), pady=3)
         self._view_var = tk.StringVar(value=self.view_mode)
         for value, label in VIEW_MODES:
             ttk.Radiobutton(
@@ -85,7 +92,6 @@ class Viewer:
         toolbar.pack(fill="x")
         self.timeline.pack(fill="x")
         status.pack(fill="x", pady=(0, 4))
-        self.status_left.configure(text=f"Opening {Path(path).name} …")
 
         self.canvas.bind("<Configure>", self._on_resize)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
@@ -113,8 +119,46 @@ class Viewer:
         root.bind("0", lambda e: self._reset_zoom())
         root.bind("<plus>", lambda e: self._zoom_center(1.25))
         root.bind("<minus>", lambda e: self._zoom_center(1 / 1.25))
+        root.bind("<Command-o>", lambda e: self._on_open())
+        root.bind("<Control-o>", lambda e: self._on_open())
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if path is not None:
+            self.open_file(path)
+        else:
+            self.status_left.configure(text=OPEN_HINT)
         root.after(30, self._poll)
+
+    # -- file handling -------------------------------------------------------
+
+    def open_file(self, path: str) -> None:
+        """Load an SVO2 file, replacing any currently opened one."""
+        self._stop_playback()
+        if self.source is not None:
+            self.source.close()
+        self.source = FrameSource(
+            path, max_cache_bytes=self._cache_mb << 20, prefetch=self._prefetch)
+        self.frame = None
+        self.target = 0
+        self.frame_count = 0
+        self.timestamps = None
+        self.cached = []
+        self.zoom = None
+        self._photo = None
+        self._drag = None
+        self._error = None
+        self._cancel_rect()
+        self.canvas.delete("all")
+        self.timeline.delete("all")
+        self.root.title(f"SVO2 Viewer — {Path(path).name}")
+        self.status_left.configure(fg=TEXT, text=f"Opening {Path(path).name} …")
+        self.status_right.configure(text="")
+
+    def _on_open(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Open SVO2 file",
+            filetypes=[("SVO2 files", "*.svo2"), ("All files", "*")])
+        if path:
+            self.open_file(path)
 
     # -- frame selection and playback ---------------------------------------
 
@@ -124,7 +168,7 @@ class Viewer:
         User-initiated seeks re-anchor a running playback so that playback
         continues from the new position in real time.
         """
-        if self.frame_count == 0:
+        if self.source is None or self.frame_count == 0:
             return
         index = max(0, min(index, self.frame_count - 1))
         if self._playing and anchor:
@@ -187,7 +231,7 @@ class Viewer:
     # -- event pump ----------------------------------------------------------
 
     def _poll(self) -> None:
-        for kind, payload in self.source.poll():
+        for kind, payload in self.source.poll() if self.source is not None else ():
             if kind == "ready":
                 self.frame_count = payload["frame_count"]
                 self.timestamps = payload["timestamps_ns"]
@@ -215,7 +259,8 @@ class Viewer:
 
     def _on_close(self) -> None:
         self._stop_playback()
-        self.source.close()
+        if self.source is not None:
+            self.source.close()
         self.root.destroy()
 
     # -- image view ----------------------------------------------------------
@@ -420,7 +465,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Minimal SVO2 viewer: playback, scrubbing, zoom, "
                     "exact millisecond timestamps.")
-    parser.add_argument("path", help="Path to the SVO2 file.")
+    parser.add_argument(
+        "path", nargs="?", default=None,
+        help="Path to the SVO2 file. If omitted, use Open… in the UI.")
     parser.add_argument(
         "--cache-mb", type=int, default=1024,
         help="Decoded-frame cache budget in MiB (default: 1024).")
