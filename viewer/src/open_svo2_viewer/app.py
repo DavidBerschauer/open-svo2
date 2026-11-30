@@ -10,7 +10,9 @@ from tkinter import filedialog, ttk
 
 import numpy as np
 
+from .calibration import Undistorter
 from .render import canvas_to_source, nearest_index, rect_view, sample_viewport, to_ppm
+from .sidebar import Sidebar
 from .source import FrameSource
 
 BG = "#1b1b1f"
@@ -62,8 +64,16 @@ class Viewer:
         self._playing = False
         self._play_job = None
         self._play_anchor = (0.0, 0)    # (wall time, Unix ns at anchor)
+        self._undistorter: Undistorter | None = None
+        self._corrected_frame = None
+        self._corrected_image: np.ndarray | None = None
 
-        self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0, cursor="tcross")
+        self._body = ttk.Panedwindow(root, orient="horizontal")
+        self.canvas = tk.Canvas(self._body, bg=BG, highlightthickness=0, cursor="tcross")
+        self.sidebar = Sidebar(self._body, self._set_undistorter)
+        self._body.add(self.canvas, weight=1)
+        self._body.add(self.sidebar, weight=0)
+        self._sidebar_visible = True
         toolbar = ttk.Frame(root)
         ttk.Button(
             toolbar, text="Open…", width=7, takefocus=0, command=self._on_open,
@@ -85,6 +95,9 @@ class Viewer:
                 toolbar, text=label, width=6, takefocus=0,
                 command=lambda k=turns: self._rotate(k),
             ).pack(side="left", padx=4)
+        ttk.Button(
+            toolbar, text="Metadata", takefocus=0, command=self._toggle_sidebar,
+        ).pack(side="right", padx=8)
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -94,7 +107,7 @@ class Viewer:
             status, bg=BG, fg=TEXT, anchor="e", font=("TkFixedFont", 11))
         self.status_left.pack(side="left", padx=8)
         self.status_right.pack(side="right", padx=8)
-        self.canvas.pack(fill="both", expand=True)
+        self._body.pack(fill="both", expand=True)
         toolbar.pack(fill="x")
         self.timeline.pack(fill="x")
         status.pack(fill="x", pady=(0, 4))
@@ -144,6 +157,7 @@ class Viewer:
         self.source = FrameSource(
             path, max_cache_bytes=self._cache_mb << 20, prefetch=self._prefetch)
         self.frame = None
+        self.sidebar.reset()
         self.target = 0
         self.frame_count = 0
         self.timestamps = None
@@ -166,6 +180,21 @@ class Viewer:
             filetypes=[("SVO2 files", "*.svo2"), ("All files", "*")])
         if path:
             self.open_file(path)
+
+    def _toggle_sidebar(self) -> None:
+        if self._sidebar_visible:
+            self._body.forget(self.sidebar)
+        else:
+            self._body.add(self.sidebar, weight=0)
+        self._sidebar_visible = not self._sidebar_visible
+
+    def _set_undistorter(self, undistorter: Undistorter | None) -> None:
+        self._undistorter = undistorter
+        self._corrected_frame = None
+        self._corrected_image = None
+        self._drag = None
+        self._cancel_rect()
+        self._reset_zoom()
 
     # -- frame selection and playback ---------------------------------------
 
@@ -242,8 +271,8 @@ class Viewer:
             if kind == "ready":
                 self.frame_count = payload["frame_count"]
                 self.timestamps = payload["timestamps_ns"]
+                self.sidebar.set_recording(payload["metadata"], payload["details"])
                 self.seek(0)
-                self.source.request(0)
             elif kind == "frame":
                 shown = self.frame.index if self.frame is not None else -1
                 # During playback, show every newer frame on the way to the
@@ -261,6 +290,7 @@ class Viewer:
                 self._render_timeline()
             elif kind == "error":
                 self._error = payload
+                self.sidebar.show_error(payload)
                 self._render_status()
         self.root.after(30, self._poll)
 
@@ -268,6 +298,7 @@ class Viewer:
         self._stop_playback()
         if self.source is not None:
             self.source.close()
+        self.sidebar.close()
         self.root.destroy()
 
     # -- image view ----------------------------------------------------------
@@ -275,12 +306,19 @@ class Viewer:
     def _current_image(self) -> np.ndarray | None:
         if self.frame is None:
             return None
+        image = self.frame.image
+        if self._undistorter is not None:
+            if self._corrected_frame is not self.frame or self._corrected_image is None:
+                self._corrected_image = self._undistorter.apply(image)
+                self._corrected_frame = self.frame
+            corrected = self._corrected_image
+            assert corrected is not None
+            image = corrected
+        width = image.shape[1] // 2
         if self.view_mode == "left":
-            image = self.frame.left
+            image = image[:, :width]
         elif self.view_mode == "right":
-            image = self.frame.right
-        else:
-            image = self.frame.image
+            image = image[:, width:]
         return np.rot90(image, self._rotation)
 
     def _rotate(self, turns: int) -> None:
@@ -427,10 +465,11 @@ class Viewer:
         if w < 2 or self.timestamps is None or self.frame_count == 0:
             return
         first, last = int(self.timestamps[0]), int(self.timestamps[-1])
+        timestamps = self.timestamps
         span = max(last - first, 1)
 
         def x_of(index: int) -> int:
-            return round((int(self.timestamps[index]) - first) / span * (w - 1))
+            return round((int(timestamps[index]) - first) / span * (w - 1))
 
         c.create_rectangle(0, TRACK_TOP, w, TRACK_BOTTOM, fill=TRACK, outline="")
         if self.cached:

@@ -17,6 +17,9 @@ dependencies = [
 svo2-viewer = "open_svo2_viewer.app:main"
 
 [project.optional-dependencies]
+undistort = [
+    "opencv-python-headless>=4.10,<4.12",
+]
 dev = [
     "pytest>=7.0",
 ]

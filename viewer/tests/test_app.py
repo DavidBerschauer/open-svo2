@@ -16,6 +16,9 @@ def viewer():
     )
     instance.view_mode = "side_by_side"
     instance._rotation = 0
+    instance._undistorter = None
+    instance._corrected_frame = None
+    instance._corrected_image = None
     instance.zoom = 3.0
     instance._drag = (1, 2)
     instance._rect_start = (0, 0)
@@ -75,3 +78,22 @@ def test_rotation_without_file_is_noop(viewer):
     assert viewer._rotation == 0
     assert viewer._current_image() is None
     viewer._render_image.assert_not_called()
+
+
+def test_undistortion_before_selection_and_rotation_is_cached(viewer):
+    original = viewer.frame.image.copy()
+    corrected = original + 20
+    viewer._undistorter = Mock()
+    viewer._undistorter.apply.return_value = corrected
+    viewer.view_mode = "right"
+    viewer._rotation = 1
+    image = viewer._current_image()
+    np.testing.assert_array_equal(image[0, 0], corrected[0, -1])
+    assert image.shape == (3, 2, 3)
+    viewer.view_mode = "left"
+    viewer._current_image()
+    viewer._undistorter.apply.assert_called_once()
+    np.testing.assert_array_equal(viewer.frame.image, original)
+    viewer._set_undistorter(None)
+    assert viewer._corrected_frame is None
+    np.testing.assert_array_equal(viewer._current_image()[0, 0], original[0, 2])

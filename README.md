@@ -62,13 +62,17 @@ with VideoReader("recording.svo2", max_cache_bytes=1 << 30) as reader:
 ```
 
 A minimal interactive viewer built on `VideoReader` — with real-time playback,
-a timeline with buffered-frame display, millisecond timestamps, and zoom —
+a timeline with buffered-frame display, millisecond timestamps, zoom, and a
+collapsible metadata/factory-calibration sidebar —
 lives in this repository as a separate project so the core library stays
 dependency-light; see [viewer/](viewer/README.md). Run it with:
 
 ```sh
 uv run --project viewer svo2-viewer recording.svo2
 ```
+
+For optional display-only lens undistortion, add `--extra undistort` before
+`svo2-viewer`. The core library and default viewer require no OpenCV.
 
 To export the same range as separate left/right PNG images:
 
