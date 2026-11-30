@@ -44,6 +44,12 @@ Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
   pinch equivalent.
 - **View switching**: toolbar buttons (or keys `1`/`2`/`3`) select the
   side-by-side, left, or right view.
+- **Rotation**: the ↶ 90° / ↷ 90° buttons beside Fit rotate the entire
+  selected view counterclockwise / clockwise in 90-degree steps. Rotation
+  persists across frames and view changes; opening a file resets it.
+  Rotating fits the image to the window and cancels any active selection.
+  Zoom, pan, and rectangle zoom work in the rotated view. Cached images,
+  timestamps, and exports remain unchanged.
 
 ## Key bindings
 
