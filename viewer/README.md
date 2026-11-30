@@ -14,6 +14,10 @@ From the repository root:
 uv run --project viewer svo2-viewer recording.svo2
 ```
 
+The file argument is optional: without it, the viewer starts empty and a file
+can be loaded with the **Open…** toolbar button (or `⌘O` / `Ctrl+O`), which
+can also be used at any time to switch to another recording.
+
 Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
 `--prefetch` (frames decoded ahead of the playhead, default 8).
 
@@ -45,6 +49,7 @@ Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
 
 | Key | Action |
 | --- | ------ |
+| `⌘O` / `Ctrl+O` | Open an SVO2 file |
 | `Space` | Play / pause |
 | `←` / `→` | Previous / next frame |
 | `⇧←` / `⇧→` | Jump 10 frames |
