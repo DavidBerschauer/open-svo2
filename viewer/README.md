@@ -50,6 +50,60 @@ Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
   Rotating fits the image to the window and cancels any active selection.
   Zoom, pan, and rectangle zoom work in the rotated view. Cached images,
   timestamps, and exports remain unchanged.
+- **Metadata sidebar**: the Metadata button collapses/expands recording
+  details and calibration controls. File name/path/size, frame count, duration,
+  average FPS, target FPS, per-camera/stereo resolution, camera serial,
+  unconfirmed model code, SDK/format versions, IMU frequency, UTC start/end
+  times, and channels are selectable read-only text. Each text pane has
+  a Copy all button. Text selection does not trigger playback shortcuts.
+  Duration is the last minus the first video timestamp. Average FPS is
+  **frame count / duration**, not the target rate or `(frame count - 1) / duration`;
+  a single-frame recording shows N/A.
+
+## Factory calibration and optional undistortion
+
+The sidebar's **Fetch factory calibration** button uses the official HTTPS
+endpoint `https://calib.stereolabs.com/?SN=<serial_number>`, documented in
+[Stereolabs Camera Calibration](https://www.stereolabs.com/docs/video/camera-calibration/).
+Nothing is sent automatically: clicking Fetch sends only the camera serial,
+not the recording, images, or file path. Fetching and preparing maps run in
+background threads. Responses from a previous file are ignored after switching.
+
+Alternatively, **Load .conf…** imports an existing factory configuration for
+offline use. Local files must belong to the current camera: their serial
+cannot be independently verified from this format. Downloads remain in memory;
+no system ZED SDK configuration files are modified.
+
+The sidebar shows the original configuration (all sections) plus the parsed
+camera matrices and distortion coefficients for the current resolution, and
+stereo extrinsics. Matrix values are in pixels, distortion coefficients are
+dimensionless, stereo translation is in millimetres, and rotations in radians.
+Rational `LEFT_DISTO` / `RIGHT_DISTO` coefficients are preferred when present,
+using the core library's parser. The viewer supports the known Brown-Conrady
+5-coefficient and rational 8-coefficient models, not fisheye or thin-prism models.
+Unsupported resolutions, missing or invalid parameters produce a visible error;
+the raw configuration remains available for copying. No guessed scaling is used.
+
+The default installation can fetch and display calibration **without OpenCV**.
+To enable the **Undistort preview (raw images only)** checkbox, start with:
+
+```sh
+uv run --project viewer --extra undistort svo2-viewer
+```
+
+This installs optional `opencv-python-headless` **only for the viewer**. The
+supported wheel range avoids duplicate AVFoundation symbols observed between
+newer OpenCV wheels and PyAV on macOS.
+
+Undistortion is off by default. Enable it **only if the recording contains raw,
+unrectified images**, not images already corrected by the SDK. It corrects each
+camera independently using cached remap tables, preserving the original camera
+matrix and dimensions; black borders may appear. This is **not stereo
+rectification** or SDK self-calibration, and does not guarantee SDK-identical
+output. Raw factory parameters differ from SDK rectified/self-calibrated ones.
+Correction precedes left/right selection, rotation, and zoom. Only the displayed
+frame's corrected image is retained; raw cached frames and exports are untouched.
+Opening another recording clears the calibration and disables correction.
 
 ## Key bindings
 

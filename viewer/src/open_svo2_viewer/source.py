@@ -6,6 +6,8 @@ from typing import Any
 
 from open_svo2 import VideoReader
 
+from .details import recording_details
+
 _STOP = object()
 
 
@@ -61,10 +63,17 @@ class FrameSource:
             self._events.put(("error", f"Cannot open {path}: {e}"))
             return
         try:
+            try:
+                details = recording_details(path, reader.metadata)
+            except (OSError, ValueError, KeyError) as e:
+                self._events.put(("error", f"Cannot read recording metadata: {e}"))
+                return
             self._events.put(("ready", {
                 "frame_count": len(reader),
                 "fps": reader.fps,
                 "timestamps_ns": reader.timestamps_ns.copy(),
+                "metadata": reader.metadata,
+                "details": details,
             }))
             while True:
                 batch = [self._requests.get()]

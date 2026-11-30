@@ -36,6 +36,14 @@ def test_frame_source_lifecycle(source):
     assert ready["frame_count"] == 24
     assert ready["fps"] == 4
     assert ready["timestamps_ns"][5] == ORIGIN + 5 * INTERVAL
+    assert ready["metadata"].header.serial_number == 12345678
+    details = ready["details"]
+    assert "File: recording.svo2" in details
+    assert "Frames: 24" in details
+    assert "Duration (last - first): 5.750 s" in details
+    assert "Average FPS (frames / duration): 4.173913" in details
+    assert "Resolution per camera: 32 x 32" in details
+    assert "Target FPS (header): 4" in details
 
     source.request(10)
     found = collect(source, ["frame", "cache"])
