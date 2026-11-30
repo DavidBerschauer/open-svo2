@@ -50,6 +50,7 @@ class Viewer:
         self.timestamps: np.ndarray | None = None
         self.cached: list[int] = []
         self.view_mode = "side_by_side"
+        self._rotation = 0
         self.zoom: float | None = None  # None = fit to window
         self.center = (0.0, 0.0)
         self._photo = None
@@ -79,6 +80,11 @@ class Viewer:
         ttk.Button(
             toolbar, text="Fit", width=4, takefocus=0, command=self._reset_zoom,
         ).pack(side="left", padx=(12, 8))
+        for label, turns in (("↶ 90°", 1), ("↷ 90°", -1)):
+            ttk.Button(
+                toolbar, text=label, width=6, takefocus=0,
+                command=lambda k=turns: self._rotate(k),
+            ).pack(side="left", padx=4)
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -142,6 +148,7 @@ class Viewer:
         self.frame_count = 0
         self.timestamps = None
         self.cached = []
+        self._rotation = 0
         self.zoom = None
         self._photo = None
         self._drag = None
@@ -269,10 +276,20 @@ class Viewer:
         if self.frame is None:
             return None
         if self.view_mode == "left":
-            return self.frame.left
-        if self.view_mode == "right":
-            return self.frame.right
-        return self.frame.image
+            image = self.frame.left
+        elif self.view_mode == "right":
+            image = self.frame.right
+        else:
+            image = self.frame.image
+        return np.rot90(image, self._rotation)
+
+    def _rotate(self, turns: int) -> None:
+        if self.frame is None:
+            return
+        self._rotation = (self._rotation + turns) % 4
+        self._drag = None
+        self._cancel_rect()
+        self._reset_zoom()
 
     def _fit_zoom(self, image: np.ndarray, w: int, h: int) -> float:
         return min(w / image.shape[1], h / image.shape[0])
