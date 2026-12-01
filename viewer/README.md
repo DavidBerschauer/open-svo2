@@ -121,3 +121,71 @@ Opening another recording clears the calibration and disables correction.
 | `Esc` | Cancel rectangle selection |
 | `f`, `0`, double-click | Fit to window |
 | `+` / `-` | Zoom at center |
+
+## Optional YOLO detection and segmentation
+
+Install the viewer's optional **yolo** extra and select a trusted local
+Ultralytics PyTorch checkpoint with **Load YOLO…**, or supply it on the CLI:
+
+```sh
+uv run --project viewer --extra yolo svo2-viewer recording.svo2 --yolo-model /path/to/best.pt
+```
+
+The recording argument remains optional: a model can be loaded first and a
+recording opened later. To combine inference with factory-calibration correction:
+
+```sh
+uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo2 \
+  --yolo-model /path/to/best-seg.pt
+```
+
+- Models must be **existing local `.pt` files** with Ultralytics task `detect`
+  or `segment`. Model-name downloads, cloud URLs, and exported formats such as
+  ONNX are not supported. Only load checkpoints from sources you trust:
+  PyTorch checkpoints can execute code when opened.
+- Loading a model enables automatic analysis of displayed frames. Detection
+  models draw boxes, class labels, and confidences; segmentation models also
+  draw masks. The model/task, per-camera detection counts, and inference time
+  appear next to the controls. The confidence threshold is 0.25, with inference
+  image size 640 (Ultralytics preserves aspect ratio and maps overlays back).
+- Left and right cameras are always inferred **separately**. Side-by-side shows
+  both annotated images; Left or Right shows only that camera's annotations.
+  Changing the view or zooming does not trigger redundant inference.
+- Inference uses the full per-camera images after optional undistortion and
+  with the selected display rotation. Overlays follow selection, rotation,
+  pan, and zoom. Frames in the raw cache, timestamps, and exports are untouched.
+- **YOLO overlays** pauses/resumes automatic inference and visualization.
+  Loading another model re-enables it. Opening another recording preserves
+  the model but clears previous results.
+- A dedicated worker owns the model. The newest pending frame replaces older
+  requests during scrubbing/playback. Results are displayed only when they
+  match the recording, frame, correction settings, orientation, and model.
+  Pending inference shows an unannotated image, never stale boxes on a new
+  frame. If inference cannot keep up with playback, pause to inspect a frame;
+  decoding/playback does not wait for inference. Only the current annotated
+  frame is retained, independently of the raw-frame cache.
+- MPS acceleration is selected on supported Macs; elsewhere Ultralytics uses
+  its default device selection (CUDA when available, otherwise CPU).
+  Model-load and inference failures are shown in the UI.
+
+The official [Ultralytics headless distribution](https://docs.ultralytics.com/quickstart/)
+provides the same API without a second GUI/OpenCV distribution. PyTorch,
+Ultralytics, and their dependencies are optional and **not** installed by the
+core library or default viewer. Inference is local; the viewer enables
+Ultralytics offline mode and disables automatic dependency installation before
+importing it. No recordings or images are uploaded and no pretrained weights
+are downloaded automatically.
+
+Ultralytics software/models have their own licensing terms (AGPL-3.0 or a
+commercial license); review the [Ultralytics licensing information](https://www.ultralytics.com/license)
+for your use/distribution. This optional integration does not relicense the
+rest of this repository.
+
+Tests for the worker and UI run without the optional runtime. Ultralytics API
+and end-to-end checkpoint tests require the yolo extra; they use bundled
+architectures with random weights and synthetic images, not downloaded models:
+
+```sh
+uv run --project viewer --extra dev --extra yolo --extra undistort \
+  python -m pytest viewer/tests tests
+```

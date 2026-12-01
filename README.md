@@ -74,6 +74,17 @@ uv run --project viewer svo2-viewer recording.svo2
 For optional display-only lens undistortion, add `--extra undistort` before
 `svo2-viewer`. The core library and default viewer require no OpenCV.
 
+The viewer also supports optional local Ultralytics detection/segmentation
+overlays, separately per camera:
+
+```sh
+uv run --project viewer --extra yolo svo2-viewer recording.svo2 --yolo-model /path/to/best.pt
+```
+
+Models can alternatively be selected with **Load YOLO…** in the UI. See the
+[viewer documentation](viewer/README.md#optional-yolo-detection-and-segmentation)
+for supported models, optional dependencies, and licensing notes.
+
 To export the same range as separate left/right PNG images:
 
 ```sh

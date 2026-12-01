@@ -14,6 +14,7 @@ from .calibration import Undistorter
 from .render import canvas_to_source, nearest_index, rect_view, sample_viewport, to_ppm
 from .sidebar import Sidebar
 from .source import FrameSource
+from .yolo_ui import YoloPanel
 
 BG = "#1b1b1f"
 TRACK = "#35353d"
@@ -36,7 +37,8 @@ class Viewer:
     """Main window: image canvas with zoom/pan, playback, timeline, time display."""
 
     def __init__(
-        self, root: tk.Tk, path: str | None, cache_mb: int, prefetch: int
+        self, root: tk.Tk, path: str | None, cache_mb: int, prefetch: int,
+        yolo_model: str | None = None,
     ) -> None:
         self.root = root
         root.title("SVO2 Viewer")
@@ -67,6 +69,7 @@ class Viewer:
         self._undistorter: Undistorter | None = None
         self._corrected_frame = None
         self._corrected_image: np.ndarray | None = None
+        self._image_revision = 0
 
         self._body = ttk.Panedwindow(root, orient="horizontal")
         self.canvas = tk.Canvas(self._body, bg=BG, highlightthickness=0, cursor="tcross")
@@ -98,6 +101,7 @@ class Viewer:
         ttk.Button(
             toolbar, text="Metadata", takefocus=0, command=self._toggle_sidebar,
         ).pack(side="right", padx=8)
+        self.yolo = YoloPanel(root, self._render_image)
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -109,6 +113,7 @@ class Viewer:
         self.status_right.pack(side="right", padx=8)
         self._body.pack(fill="both", expand=True)
         toolbar.pack(fill="x")
+        self.yolo.pack(fill="x")
         self.timeline.pack(fill="x")
         status.pack(fill="x", pady=(0, 4))
 
@@ -145,6 +150,8 @@ class Viewer:
             self.open_file(path)
         else:
             self.status_left.configure(text=OPEN_HINT)
+        if yolo_model is not None:
+            self.yolo.load_model(yolo_model)
         root.after(30, self._poll)
 
     # -- file handling -------------------------------------------------------
@@ -189,6 +196,8 @@ class Viewer:
         self._sidebar_visible = not self._sidebar_visible
 
     def _set_undistorter(self, undistorter: Undistorter | None) -> None:
+        self._image_revision += 1
+        self.yolo.clear_frame()
         self._undistorter = undistorter
         self._corrected_frame = None
         self._corrected_image = None
@@ -299,6 +308,7 @@ class Viewer:
         if self.source is not None:
             self.source.close()
         self.sidebar.close()
+        self.yolo.close()
         self.root.destroy()
 
     # -- image view ----------------------------------------------------------
@@ -314,6 +324,8 @@ class Viewer:
             corrected = self._corrected_image
             assert corrected is not None
             image = corrected
+        image = self.yolo.display(
+            (self._image_revision, self.frame.index, self._rotation), image)
         width = image.shape[1] // 2
         if self.view_mode == "left":
             image = image[:, :width]
@@ -530,12 +542,15 @@ def main() -> None:
     parser.add_argument(
         "--prefetch", type=int, default=8,
         help="Frames to prefetch ahead of the current one (default: 8).")
+    parser.add_argument(
+        "--yolo-model", metavar="PATH.pt",
+        help="Trusted local Ultralytics detection/segmentation model; requires --extra yolo.")
     args = parser.parse_args()
     if args.cache_mb <= 0 or args.prefetch < 0:
         parser.error("--cache-mb must be positive and --prefetch non-negative.")
 
     root = tk.Tk()
-    Viewer(root, args.path, args.cache_mb, args.prefetch)
+    Viewer(root, args.path, args.cache_mb, args.prefetch, yolo_model=args.yolo_model)
     root.mainloop()
 
 

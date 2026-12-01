@@ -19,6 +19,9 @@ def viewer():
     instance._undistorter = None
     instance._corrected_frame = None
     instance._corrected_image = None
+    instance._image_revision = 0
+    instance.yolo = Mock()
+    instance.yolo.display.side_effect = lambda key, image: image
     instance.zoom = 3.0
     instance._drag = (1, 2)
     instance._rect_start = (0, 0)
@@ -97,3 +100,36 @@ def test_undistortion_before_selection_and_rotation_is_cached(viewer):
     viewer._set_undistorter(None)
     assert viewer._corrected_frame is None
     np.testing.assert_array_equal(viewer._current_image()[0, 0], original[0, 2])
+
+
+@pytest.mark.parametrize("mode,indices", [
+    ("side_by_side", slice(None)), ("left", slice(0, 3)), ("right", slice(3, None)),
+])
+def test_yolo_annotations_follow_view_and_rotation(viewer, mode, indices):
+    image = viewer.frame.image.copy()
+    annotated = image + 20
+    viewer.yolo.display.side_effect = lambda key, pixels: annotated
+    viewer.view_mode = mode
+    viewer._rotation = 1
+    actual = viewer._current_image()
+    np.testing.assert_array_equal(actual, np.rot90(annotated[:, indices], 1))
+    key, submitted = viewer.yolo.display.call_args.args
+    assert key == (0, viewer.frame.index, 1)
+    np.testing.assert_array_equal(submitted, image)
+    np.testing.assert_array_equal(viewer.frame.image, image)
+
+
+def test_cli_accepts_model_without_recording(monkeypatch):
+    import sys
+    from unittest.mock import patch
+
+    from open_svo2_viewer.app import main
+
+    monkeypatch.setattr(sys, "argv", ["svo2-viewer", "--yolo-model", "trusted.pt"])
+    with patch("open_svo2_viewer.app.tk.Tk") as root, patch(
+        "open_svo2_viewer.app.Viewer"
+    ) as create_viewer:
+        main()
+    create_viewer.assert_called_once_with(
+        root.return_value, None, 1024, 8, yolo_model="trusted.pt")
+    root.return_value.mainloop.assert_called_once()

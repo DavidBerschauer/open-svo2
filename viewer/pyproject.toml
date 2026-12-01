@@ -17,6 +17,10 @@ dependencies = [
 svo2-viewer = "open_svo2_viewer.app:main"
 
 [project.optional-dependencies]
+yolo = [
+    "ultralytics-opencv-headless>=8.4,<9",
+    "opencv-python-headless>=4.10,<4.12",
+]
 undistort = [
     "opencv-python-headless>=4.10,<4.12",
 ]
