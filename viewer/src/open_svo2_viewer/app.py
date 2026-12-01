@@ -101,7 +101,12 @@ class Viewer:
         ttk.Button(
             toolbar, text="Metadata", takefocus=0, command=self._toggle_sidebar,
         ).pack(side="right", padx=8)
-        self.yolo = YoloPanel(root, self._render_image)
+        ttk.Button(
+            toolbar, text="YOLO settings", takefocus=0, command=self._toggle_yolo_sidebar,
+        ).pack(side="right", padx=4)
+        self.yolo = YoloPanel(self._body, self._render_image)
+        self._body.add(self.yolo, weight=0)
+        self._yolo_sidebar_visible = True
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -113,7 +118,6 @@ class Viewer:
         self.status_right.pack(side="right", padx=8)
         self._body.pack(fill="both", expand=True)
         toolbar.pack(fill="x")
-        self.yolo.pack(fill="x")
         self.timeline.pack(fill="x")
         status.pack(fill="x", pady=(0, 4))
 
@@ -192,8 +196,15 @@ class Viewer:
         if self._sidebar_visible:
             self._body.forget(self.sidebar)
         else:
-            self._body.add(self.sidebar, weight=0)
+            self._body.insert(1, self.sidebar, weight=0)
         self._sidebar_visible = not self._sidebar_visible
+
+    def _toggle_yolo_sidebar(self) -> None:
+        if self._yolo_sidebar_visible:
+            self._body.forget(self.yolo)
+        else:
+            self._body.add(self.yolo, weight=0)
+        self._yolo_sidebar_visible = not self._yolo_sidebar_visible
 
     def _set_undistorter(self, undistorter: Undistorter | None) -> None:
         self._image_revision += 1
@@ -265,6 +276,7 @@ class Viewer:
         self._play_job = self.root.after(PLAY_TICK_MS, self._play_tick)
 
     def _on_scrub(self, event) -> None:
+        self.timeline.focus_set()
         if self.timestamps is None or len(self.timestamps) < 2:
             return
         width = max(self.timeline.winfo_width(), 2)
@@ -408,6 +420,7 @@ class Viewer:
             self._zoom_step(event.x, event.y, math.exp(delta * 0.06))
 
     def _on_pan_start(self, event) -> None:
+        self.canvas.focus_set()
         image = self._current_image()
         if image is None:
             return
@@ -427,6 +440,7 @@ class Viewer:
     # -- rectangle zoom ------------------------------------------------------
 
     def _on_rect_start(self, event) -> None:
+        self.canvas.focus_set()
         if self.frame is None:
             return
         self._drag = None

@@ -1596,7 +1596,7 @@ requires-dist = [
     { name = "opencv-python-headless", marker = "extra == 'undistort'", specifier = ">=4.10,<4.12" },
     { name = "opencv-python-headless", marker = "extra == 'yolo'", specifier = ">=4.10,<4.12" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0" },
-    { name = "ultralytics-opencv-headless", marker = "extra == 'yolo'", specifier = ">=8.4,<9" },
+    { name = "ultralytics-opencv-headless", marker = "extra == 'yolo'", specifier = ">=8.4.224,<9" },
 ]
 provides-extras = ["yolo", "undistort", "dev"]
 
