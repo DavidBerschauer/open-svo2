@@ -76,12 +76,18 @@ class YoloPanel(ttk.Frame):
         row.pack(fill="x")
         ttk.Button(row, text="Choose color…", command=self._choose_color).pack(side="left")
         ttk.Button(row, text="Class colors", command=self._reset_color).pack(side="left", padx=4)
-        ttk.Button(form, text="Apply settings", command=self._apply_settings).pack(
-            anchor="w", pady=6)
         self._validation = ttk.Label(form, wraplength=270)
-        self._validation.pack(fill="x")
+        self._validation.pack(fill="x", pady=6)
+        self._watch_settings()
         self._protect_inputs(form)
         self._poll_job = self.after(30, self._poll)
+
+    def _watch_settings(self) -> None:
+        for variable in (
+            self._image_size, self._confidence, self._line_width, self._mask_alpha,
+            self._boxes, self._labels, self._scores, self._masks,
+        ):
+            variable.trace_add("write", self._apply_settings)
 
     @staticmethod
     def _entry(parent: tk.Misc, label: str, initial: str) -> tk.StringVar:
@@ -112,12 +118,14 @@ class YoloPanel(ttk.Frame):
         if value:
             self._color = (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
             self._color_label.configure(text=value)
+            self._apply_settings()
 
     def _reset_color(self) -> None:
         self._color = None
         self._color_label.configure(text="Model/class colors")
+        self._apply_settings()
 
-    def _apply_settings(self) -> None:
+    def _apply_settings(self, *_args: str) -> None:
         try:
             settings = YoloSettings(
                 image_size=int(self._image_size.get()), confidence=float(self._confidence.get()),
