@@ -125,7 +125,8 @@ Opening another recording clears the calibration and disables correction.
 ## Optional YOLO detection and segmentation
 
 Install the viewer's optional **yolo** extra and select a trusted local
-Ultralytics PyTorch checkpoint with **Load YOLO…**, or supply it on the CLI:
+Ultralytics PyTorch checkpoint with **Load YOLO…** in the **YOLO settings**
+sidebar, or supply it on the CLI:
 
 ```sh
 uv run --project viewer --extra yolo svo2-viewer recording.svo2 --yolo-model /path/to/best.pt
@@ -146,8 +147,8 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
 - Loading a model enables automatic analysis of displayed frames. Detection
   models draw boxes, class labels, and confidences; segmentation models also
   draw masks. The model/task, per-camera detection counts, and inference time
-  appear next to the controls. The confidence threshold is 0.25, with inference
-  image size 640 (Ultralytics preserves aspect ratio and maps overlays back).
+  appear in the sidebar. Defaults are confidence 0.25 and inference image size
+  640 (Ultralytics preserves aspect ratio and maps overlays back).
 - Inference runs **only on the selected camera(s)**: Left or Right submits
   exactly one camera image; Side-by-side submits both cameras separately.
   Changing the view triggers fresh inference and invalidates previous overlays.
@@ -160,7 +161,8 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
   the model but clears previous results.
 - A dedicated worker owns the model. The newest pending frame replaces older
   requests during scrubbing/playback. Results are displayed only when they
-  match the recording, frame, correction settings, orientation, view, and model.
+  match the recording, frame, correction settings, orientation, view, model,
+  and applied YOLO settings.
   Pending inference shows an unannotated image, never stale boxes on a new
   frame. If inference cannot keep up with playback, pause to inspect a frame;
   decoding/playback does not wait for inference. Only the current annotated
@@ -168,6 +170,33 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
 - MPS acceleration is selected on supported Macs; elsewhere Ultralytics uses
   its default device selection (CUDA when available, otherwise CPU).
   Model-load and inference failures are shown in the UI.
+
+### YOLO settings sidebar
+
+The **YOLO settings** toolbar button independently collapses/expands a second,
+scrollable sidebar next to Metadata. Hiding it does not disable inference.
+Model loading, the overlay toggle, inference settings, and visualization
+controls are grouped there; numeric fields do not trigger viewer shortcuts.
+
+Edit parameters, then click **Apply settings**:
+
+| Setting | Meaning |
+| --- | --- |
+| Image size | Positive integer for Ultralytics `imgsz`, rounded up to the model stride (usually 32). Larger sizes use more time and memory. |
+| Min confidence | Detection threshold from 0 to 1. |
+| Boxes / Labels / Confidence scores | Independent box/text visibility; labels and scores are attached to visible boxes. |
+| Segmentation masks | Show/hide segmentation overlays without hiding boxes. |
+| Line width | Positive pixel width; 0 uses automatic scaling. |
+| Mask opacity | 0 = transparent, 1 = opaque. |
+| Choose color / Class colors | One custom color for boxes and masks, or restore model/class colors. |
+
+**No model reload is needed**, including for image-size changes with the
+supported PyTorch `.pt` models. Applying changed settings re-runs inference
+for the current image, including visualization-only changes, without reloading
+the weights. Previous results/errors with different settings are ignored.
+Invalid inputs show an error and leave the last applied settings/results intact.
+Settings survive file changes and sidebar toggles during the session; they are
+not saved across application restarts.
 
 The official [Ultralytics headless distribution](https://docs.ultralytics.com/quickstart/)
 provides the same API without a second GUI/OpenCV distribution. PyTorch,
@@ -177,6 +206,8 @@ core library or default viewer. Inference is local; the viewer enables
 Ultralytics offline mode and disables automatic dependency installation before
 importing it. No recordings or images are uploaded and no pretrained weights
 are downloaded automatically.
+The viewer requires Ultralytics headless 8.4.224 or newer for the tested
+class-color and dense/box-local mask rendering APIs.
 
 Ultralytics software/models have their own licensing terms (AGPL-3.0 or a
 commercial license); review the [Ultralytics licensing information](https://www.ultralytics.com/license)

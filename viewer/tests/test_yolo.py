@@ -1,11 +1,12 @@
 import threading
 import time
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
 
-from open_svo2_viewer.yolo import Event, Prediction, YoloBackend, YoloWorker
+from open_svo2_viewer.yolo import Event, Prediction, YoloBackend, YoloSettings, YoloWorker
 from open_svo2_viewer.yolo_ui import YoloPanel
 
 
@@ -55,9 +56,8 @@ def test_selected_cameras_orientation_and_overlay_mapping(rotation, view, result
             plotted = camera.copy()
             plotted[0, 0] = [7, 8, 9]  # BGR annotation in display orientation
             result = results_type(
-                orig_img=camera, path="local", names={0: "object"},
+                orig_img=plotted, path="local", names={0: "object"},
                 boxes=np.zeros((i + 1, 6), dtype=np.float32))
-            result.plot = Mock(return_value=plotted)
             results.append(result)
         return results
 
@@ -65,7 +65,8 @@ def test_selected_cameras_orientation_and_overlay_mapping(rotation, view, result
     backend = YoloBackend.__new__(YoloBackend)
     backend._model = model
     backend._device = None
-    prediction = backend.predict(image, rotation, 0.25, view)
+    backend._plot = Mock(side_effect=lambda result, settings: result.orig_img)
+    prediction = backend.predict(image, rotation, view, YoloSettings())
     assert len(sources) == (2 if view == "side_by_side" else 1)
     assert prediction.counts == {
         "side_by_side": (1, 2), "left": (1, None), "right": (None, 1),
@@ -119,7 +120,7 @@ def test_worker_coalesces_pending_frames_and_discards_obsolete_results(keys):
     class Model:
         task = "segment"
 
-        def predict(self, image, rotation, confidence, view):
+        def predict(self, image, rotation, view, settings):
             index = int(image[0, 0, 0])
             indices.append(index)
             if index == 0:
@@ -131,10 +132,10 @@ def test_worker_coalesces_pending_frames_and_discards_obsolete_results(keys):
     try:
         generation = worker.load("model.pt")
         assert wait_events(worker, "loaded").message == "segment"
-        worker.request(keys[0], np.zeros((2, 4, 3), np.uint8), 0.25)
+        worker.request(keys[0], np.zeros((2, 4, 3), np.uint8), YoloSettings())
         assert started.wait(5)
-        worker.request(keys[1], np.full((2, 4, 3), 1, np.uint8), 0.25)
-        worker.request(keys[2], np.full((2, 4, 3), 2, np.uint8), 0.25)
+        worker.request(keys[1], np.full((2, 4, 3), 1, np.uint8), YoloSettings())
+        worker.request(keys[2], np.full((2, 4, 3), 2, np.uint8), YoloSettings())
         release.set()
         event = wait_events(worker, "prediction")
         assert event.generation == generation and event.key == keys[2]
@@ -152,7 +153,7 @@ def test_model_change_rejects_running_old_inference():
     class Model:
         task = "detect"
 
-        def predict(self, image, rotation, confidence, view):
+        def predict(self, image, rotation, view, settings):
             started.set()
             assert release.wait(5)
             return Prediction(image, (0, 0), 0)
@@ -161,7 +162,7 @@ def test_model_change_rejects_running_old_inference():
     try:
         first = worker.load("first.pt")
         wait_events(worker, "loaded")
-        worker.request((0, 0, 0, "side_by_side"), np.zeros((2, 4, 3), np.uint8), 0.25)
+        worker.request((0, 0, 0, "side_by_side"), np.zeros((2, 4, 3), np.uint8), YoloSettings())
         assert started.wait(5)
         second = worker.load("second.pt")
         release.set()
@@ -181,7 +182,7 @@ def test_worker_reports_inference_failures():
     try:
         worker.load("model.pt")
         wait_events(worker, "loaded")
-        worker.request((1, 0, 0, "side_by_side"), np.zeros((2, 4, 3), np.uint8), 0.25)
+        worker.request((1, 0, 0, "side_by_side"), np.zeros((2, 4, 3), np.uint8), YoloSettings())
         event = wait_events(worker, "error")
         assert event.key == (1, 0, 0, "side_by_side")
         assert "invalid output" in event.message
@@ -199,6 +200,7 @@ def panel():
     panel._key = None
     panel._requested = None
     panel._prediction = None
+    panel._settings = YoloSettings()
     panel._enabled = Mock()
     panel._enabled.get.return_value = True
     panel._redraw = Mock()
@@ -270,7 +272,7 @@ def test_real_ultralytics_segmentation_plot(results_type):
     backend = YoloBackend.__new__(YoloBackend)
     backend._model = model
     backend._device = None
-    prediction = backend.predict(image, 0, 0.25, "side_by_side")
+    prediction = backend.predict(image, 0, "side_by_side", YoloSettings())
     assert prediction.counts == (1, 1)
     assert np.any(prediction.image[30:35, 30:35] != 0)
     assert np.any(prediction.image[30:35, 94:99] != 0)
@@ -290,7 +292,7 @@ def test_real_local_checkpoint_loading_and_inference(results_type, tmp_path, spe
     backend._model.overrides["max_det"] = 2
     image = np.random.default_rng(42).integers(0, 256, (64, 128, 3), dtype=np.uint8)
     original = image.copy()
-    prediction = backend.predict(image, 1, 1e-6, "side_by_side")
+    prediction = backend.predict(image, 1, "side_by_side", YoloSettings(confidence=1e-6))
     assert backend.task == task
     assert prediction.image.shape == image.shape
     np.testing.assert_array_equal(image, original)
@@ -308,3 +310,169 @@ def test_checkpoint_with_dill_serialized_function_loads(results_type, tmp_path):
     backend = YoloBackend(str(path))
     assert backend.task == "detect"
     assert backend._model.model.checkpoint_transform(4) == 5
+
+
+def test_inference_and_visualization_options_are_forwarded(results_type):
+    image = np.zeros((64, 64, 3), np.uint8)
+    result = results_type(
+        orig_img=image.copy(), path="local", names={0: "object"},
+        boxes=np.zeros((0, 6), np.float32))
+    backend = YoloBackend.__new__(YoloBackend)
+    backend._device = None
+    backend._model = Mock()
+    backend._model.predict.return_value = [result]
+    backend._plot = Mock(return_value=image.copy())
+    settings = YoloSettings(
+        image_size=960, confidence=0.73, show_boxes=False, show_labels=False,
+        show_confidence=False, show_masks=False, line_width=5, color=(18, 52, 86),
+    )
+    backend.predict(image, 0, "left", settings)
+    options = backend._model.predict.call_args.kwargs
+    assert options["imgsz"] == 960 and options["conf"] == 0.73
+    backend._plot.assert_called_once_with(result, settings)
+
+
+@pytest.mark.parametrize("alpha", [0.0, 0.25, 1.0])
+@pytest.mark.parametrize("local", [False, True])
+def test_mask_color_opacity_and_visibility(results_type, alpha, local):
+    image = np.zeros((64, 64, 3), np.uint8)
+    mask = np.zeros((1, 64, 64), np.float32)
+    mask[:, 16:48, 16:48] = 1
+    result = results_type(
+        orig_img=image, path="local", names={0: "object"},
+        boxes=np.array([[16, 16, 48, 48, 0.9, 0]], np.float32), masks=mask,
+    )
+    if local:
+        import torch
+        from ultralytics.engine.results import Masks
+
+        result.masks = Masks((
+            torch.tensor([[16, 16, 48, 48, 0, 0]]),
+            [torch.ones((1, 32, 32), dtype=torch.bool)], (64, 64),
+        ), (64, 64))
+    settings = YoloSettings(show_boxes=False, mask_alpha=alpha, color=(255, 0, 0))
+    plotted = YoloBackend._plot(result, settings)
+    np.testing.assert_allclose(plotted[32, 32], [0, 0, int(255 * alpha)], atol=1)
+    hidden = YoloBackend._plot(result, replace(settings, show_masks=False))
+    np.testing.assert_array_equal(hidden, image)
+    np.testing.assert_array_equal(image, 0)
+    if local:
+        assert "data" not in result.masks.__dict__
+
+
+def test_box_color_without_labels_or_masks(results_type):
+    image = np.zeros((64, 64, 3), np.uint8)
+    result = results_type(
+        orig_img=image, path="local", names={0: "object"},
+        boxes=np.array([[16, 16, 48, 48, 0.9, 0]], np.float32),
+    )
+    settings = YoloSettings(
+        show_labels=False, show_confidence=False, show_masks=False,
+        line_width=2, color=(255, 0, 0),
+    )
+    plotted = YoloBackend._plot(result, settings)
+    np.testing.assert_array_equal(plotted[16, 32], [0, 0, 255])
+    assert not plotted[:12].any()
+
+
+def test_settings_change_rejects_running_old_inference_without_reloading():
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    class Model:
+        task = "detect"
+
+        def predict(self, image, rotation, view, settings):
+            calls.append(settings)
+            if len(calls) == 1:
+                started.set()
+                assert release.wait(5)
+            return Prediction(image, (0, None), 0)
+
+    factory = Mock(return_value=Model())
+    worker = YoloWorker(factory)
+    image = np.zeros((2, 3, 3), np.uint8)
+    key = (0, 0, 0, "left")
+    settings = YoloSettings(image_size=960, confidence=0.7)
+    try:
+        worker.load("model.pt")
+        wait_events(worker, "loaded")
+        worker.request(key, image, YoloSettings())
+        assert started.wait(5)
+        worker.request(key, image, settings)
+        release.set()
+        event = wait_events(worker, "prediction")
+        assert event.settings == settings
+        assert calls == [YoloSettings(), settings]
+        factory.assert_called_once_with("model.pt")
+    finally:
+        release.set()
+        worker.close()
+        worker._thread.join(5)
+
+
+@pytest.mark.parametrize("values", [
+    {"image_size": 0}, {"confidence": -0.1}, {"confidence": float("nan")},
+    {"line_width": -1}, {"mask_alpha": 1.1}, {"mask_alpha": float("inf")},
+])
+def test_invalid_settings_are_rejected(values):
+    with pytest.raises(ValueError):
+        YoloSettings(**values)
+
+
+def test_panel_rejects_queued_results_and_errors_from_old_settings(panel):
+    image = np.zeros((2, 3, 3), np.uint8)
+    key = (0, 0, 0, "left")
+    panel._settings = YoloSettings(confidence=0.7)
+    panel.display(key, image)
+    panel._worker.poll.return_value = [
+        Event(2, "prediction", key, Prediction(image + 10, (1, None), 0)),
+        Event(2, "error", key, message="obsolete error"),
+    ]
+    panel._poll()
+    assert panel.display(key, image) is image
+    panel._enabled.set.assert_not_called()
+    panel._worker.request.assert_called_once_with(key, image, panel._settings)
+
+
+@pytest.mark.parametrize("confidence,valid", [("0.7", True), ("nan", False), ("abc", False)])
+def test_apply_settings_validates_before_invalidating_current_prediction(panel, confidence, valid):
+    for name, value in {
+        "_image_size": "960", "_confidence": confidence, "_line_width": "3",
+        "_mask_alpha": "0.4", "_boxes": True, "_labels": False,
+        "_scores": False, "_masks": True,
+    }.items():
+        setattr(panel, name, Mock(get=Mock(return_value=value)))
+    panel._color = (18, 52, 86)
+    panel._validation = Mock()
+    prediction = Prediction(np.zeros((2, 3, 3), np.uint8), (0, None), 0)
+    panel._prediction = prediction
+    panel._apply_settings()
+    panel._worker.load.assert_not_called()
+    if valid:
+        assert panel._settings == YoloSettings(
+            image_size=960, confidence=0.7, line_width=3, mask_alpha=0.4,
+            show_labels=False, show_confidence=False, color=(18, 52, 86))
+        assert panel._prediction is None
+        panel._worker.clear_frame.assert_called_once()
+        panel._redraw.assert_called_once()
+    else:
+        assert panel._settings == YoloSettings()
+        assert panel._prediction is prediction
+        panel._worker.clear_frame.assert_not_called()
+        panel._redraw.assert_not_called()
+        assert "Invalid settings" in panel._validation.configure.call_args.kwargs["text"]
+
+
+@pytest.mark.parametrize("labels,confidence,expected", [
+    (True, True, "object 0.90"), (True, False, "object"),
+    (False, True, "0.90"), (False, False, ""),
+])
+def test_label_and_score_visibility_are_independent(results_type, labels, confidence, expected):
+    result = results_type(
+        orig_img=np.zeros((64, 64, 3), np.uint8), path="local", names={0: "object"},
+        boxes=np.array([[16, 16, 48, 48, 0.9, 0]], np.float32),
+    )
+    with patch("ultralytics.utils.plotting.Annotator.box_label") as draw:
+        YoloBackend._plot(result, YoloSettings(show_labels=labels, show_confidence=confidence))
+    assert draw.call_args.args[1] == expected

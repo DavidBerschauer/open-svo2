@@ -1,5 +1,6 @@
 """Optional local Ultralytics inference, isolated from the Tk thread."""
 
+import math
 import os
 import queue
 import threading
@@ -7,13 +8,43 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
+if TYPE_CHECKING:
+    from ultralytics.engine.results import Results
+
 # Recording/correction revision, original frame index, display rotation, view.
 FrameKey = tuple[int, int, int, str]
+
+
+@dataclass(frozen=True)
+class YoloSettings:
+    image_size: int = 640
+    confidence: float = 0.25
+    show_boxes: bool = True
+    show_labels: bool = True
+    show_confidence: bool = True
+    show_masks: bool = True
+    line_width: int = 0
+    mask_alpha: float = 0.5
+    color: tuple[int, int, int] | None = None
+
+    def __post_init__(self) -> None:
+        if self.image_size <= 0:
+            raise ValueError("Image size must be a positive integer.")
+        if not math.isfinite(self.confidence) or not 0 <= self.confidence <= 1:
+            raise ValueError("Minimum confidence must be between 0 and 1.")
+        if self.line_width < 0:
+            raise ValueError("Line width must be a non-negative integer (0 = automatic).")
+        if not math.isfinite(self.mask_alpha) or not 0 <= self.mask_alpha <= 1:
+            raise ValueError("Mask opacity must be between 0 and 1.")
+        if self.color is not None and (
+            len(self.color) != 3 or any(not 0 <= c <= 255 for c in self.color)
+        ):
+            raise ValueError("Color must contain three RGB values between 0 and 255.")
 
 
 @dataclass
@@ -27,7 +58,7 @@ class Backend(Protocol):
     task: str
 
     def predict(
-        self, image: NDArray[np.uint8], rotation: int, confidence: float, view: str,
+        self, image: NDArray[np.uint8], rotation: int, view: str, settings: YoloSettings,
     ) -> Prediction: ...
 
 
@@ -62,7 +93,7 @@ class YoloBackend:
         self._device = "mps" if torch.backends.mps.is_available() else None
 
     def predict(
-        self, image: NDArray[np.uint8], rotation: int, confidence: float, view: str,
+        self, image: NDArray[np.uint8], rotation: int, view: str, settings: YoloSettings,
     ) -> Prediction:
         from ultralytics.engine.results import Results
 
@@ -82,7 +113,8 @@ class YoloBackend:
             for camera in cameras
         ]
         results = self._model.predict(
-            source=sources, conf=confidence, device=self._device, imgsz=640,
+            source=sources, conf=settings.confidence,
+            device=self._device, imgsz=settings.image_size,
             verbose=False, save=False, stream=False,
         )
         if not isinstance(results, list) or len(results) != len(sources):
@@ -93,7 +125,7 @@ class YoloBackend:
             if not isinstance(result, Results) or result.boxes is None:
                 raise ValueError("YOLO result has no detection boxes.")
             # Ultralytics plots BGR pixels; restore RGB and camera orientation.
-            plotted = np.asarray(result.plot(pil=False, boxes=True, masks=True), dtype=np.uint8)
+            plotted = self._plot(result, settings)
             if plotted.shape != source.shape:
                 raise ValueError("YOLO overlay dimensions differ from the input camera image.")
             images.append(np.rot90(plotted[..., ::-1], -rotation))
@@ -105,6 +137,45 @@ class YoloBackend:
             seconds=perf_counter() - start,
         )
 
+    @staticmethod
+    def _plot(result: "Results", settings: YoloSettings) -> NDArray[np.uint8]:
+        import torch
+        from ultralytics.utils.plotting import Annotator, colors
+
+        if not isinstance(result.orig_img, np.ndarray):
+            raise ValueError("YOLO overlay requires a NumPy image.")
+        if result.boxes is None:
+            raise ValueError("YOLO overlay has no detection boxes.")
+        boxes = result.boxes.cpu()
+        palette = (
+            [settings.color] * len(result.names) if settings.color is not None else result.colors
+        )
+        image = result.orig_img.copy()
+        annotator = Annotator(
+            image, line_width=settings.line_width or None, example=str(result.names))
+        masks = result.masks
+        if settings.show_masks and masks is not None and len(masks):
+            mask_data = (
+                list(masks.crops(image.shape[:2])) if hasattr(masks, "local")
+                else torch.as_tensor(masks.data)
+            )
+            annotator.masks(
+                mask_data,
+                colors=[colors(int(c), True, palette) for c in boxes.cls.tolist()],
+                alpha=settings.mask_alpha,
+            )
+        if settings.show_boxes:
+            for box in reversed(boxes):
+                class_id = int(box.cls.item())
+                parts = []
+                if settings.show_labels:
+                    parts.append(result.names[class_id])
+                if settings.show_confidence:
+                    parts.append(f"{float(box.conf.item()):.2f}")
+                annotator.box_label(
+                    box.xyxy[0], " ".join(parts), color=colors(class_id, True, palette))
+        return np.asarray(annotator.result(), dtype=np.uint8)
+
 
 @dataclass
 class Event:
@@ -113,6 +184,7 @@ class Event:
     key: FrameKey | None = None
     prediction: Prediction | None = None
     message: str = ""
+    settings: YoloSettings = YoloSettings()
 
 
 class YoloWorker:
@@ -127,8 +199,8 @@ class YoloWorker:
         self._condition = threading.Condition()
         self._generation = 0
         self._load: tuple[int, str] | None = None
-        self._pending: tuple[FrameKey, NDArray[np.uint8], float] | None = None
-        self._latest_key: FrameKey | None = None
+        self._pending: tuple[FrameKey, NDArray[np.uint8], YoloSettings] | None = None
+        self._latest_key: tuple[FrameKey, YoloSettings] | None = None
         self._closed = False
         self._events: queue.Queue[Event] = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="svo2-yolo", daemon=True)
@@ -143,10 +215,10 @@ class YoloWorker:
             self._condition.notify()
             return self._generation
 
-    def request(self, key: FrameKey, image: NDArray[np.uint8], confidence: float) -> None:
+    def request(self, key: FrameKey, image: NDArray[np.uint8], settings: YoloSettings) -> None:
         with self._condition:
-            self._latest_key = key
-            self._pending = (key, image, confidence)
+            self._latest_key = (key, settings)
+            self._pending = (key, image, settings)
             self._condition.notify()
 
     def clear_frame(self) -> None:
@@ -193,14 +265,17 @@ class YoloWorker:
                 except Exception as e:
                     self._events.put(Event(generation, "error", message=f"Cannot load YOLO: {e}"))
             elif request is not None and model is not None:
-                key, image, confidence = request
+                key, image, settings = request
                 try:
-                    prediction = model.predict(image, key[2], confidence, key[3])
-                    event = Event(generation, "prediction", key, prediction)
+                    prediction = model.predict(image, key[2], key[3], settings)
+                    event = Event(generation, "prediction", key, prediction, settings=settings)
                 except Exception as e:
-                    event = Event(generation, "error", key, message=f"YOLO inference failed: {e}")
+                    event = Event(
+                        generation, "error", key, message=f"YOLO inference failed: {e}",
+                        settings=settings,
+                    )
                 with self._condition:
                     if self._closed:
                         return
-                    if generation == self._generation and key == self._latest_key:
+                    if generation == self._generation and (key, settings) == self._latest_key:
                         self._events.put(event)
