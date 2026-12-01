@@ -178,7 +178,8 @@ scrollable sidebar next to Metadata. Hiding it does not disable inference.
 Model loading, the overlay toggle, inference settings, and visualization
 controls are grouped there; numeric fields do not trigger viewer shortcuts.
 
-Edit parameters, then click **Apply settings**:
+Changes apply immediately: switches and colors on click, numeric fields as
+soon as they contain a valid value. No Apply button or Enter key is needed.
 
 | Setting | Meaning |
 | --- | --- |
@@ -194,7 +195,8 @@ Edit parameters, then click **Apply settings**:
 supported PyTorch `.pt` models. Applying changed settings re-runs inference
 for the current image, including visualization-only changes, without reloading
 the weights. Previous results/errors with different settings are ignored.
-Invalid inputs show an error and leave the last applied settings/results intact.
+Invalid or temporarily incomplete numeric inputs show an error and leave the
+last applied settings/results intact; correcting the value applies it automatically.
 Settings survive file changes and sidebar toggles during the session; they are
 not saved across application restarts.
 

@@ -476,3 +476,71 @@ def test_label_and_score_visibility_are_independent(results_type, labels, confid
     with patch("ultralytics.utils.plotting.Annotator.box_label") as draw:
         YoloBackend._plot(result, YoloSettings(show_labels=labels, show_confidence=confidence))
     assert draw.call_args.args[1] == expected
+
+
+@pytest.fixture
+def live_panel(panel):
+    import tkinter as tk
+
+    interpreter = tk.Tcl()
+    for name, value in {
+        "_image_size": "640", "_confidence": "0.25",
+        "_line_width": "0", "_mask_alpha": "0.5",
+    }.items():
+        setattr(panel, name, tk.StringVar(master=interpreter, value=value))
+    for name in ("_boxes", "_labels", "_scores", "_masks"):
+        setattr(panel, name, tk.BooleanVar(master=interpreter, value=True))
+    panel._color = None
+    panel._color_label = Mock()
+    panel._validation = Mock()
+    panel._watch_settings()
+    yield panel
+
+
+@pytest.mark.parametrize("variable,value,setting,expected", [
+    ("_image_size", "960", "image_size", 960),
+    ("_confidence", "0.7", "confidence", 0.7),
+    ("_line_width", "4", "line_width", 4),
+    ("_mask_alpha", "0.3", "mask_alpha", 0.3),
+    ("_boxes", False, "show_boxes", False),
+    ("_labels", False, "show_labels", False),
+    ("_scores", False, "show_confidence", False),
+    ("_masks", False, "show_masks", False),
+])
+def test_settings_apply_on_value_change_without_confirmation(
+    live_panel, variable, value, setting, expected,
+):
+    getattr(live_panel, variable).set(value)
+    assert getattr(live_panel._settings, setting) == expected
+    live_panel._worker.clear_frame.assert_called_once()
+    live_panel._redraw.assert_called_once()
+    live_panel._worker.load.assert_not_called()
+
+
+def test_incomplete_live_input_keeps_result_until_value_is_valid(live_panel):
+    prediction = Prediction(np.zeros((2, 3, 3), np.uint8), (0, None), 0)
+    live_panel._prediction = prediction
+    live_panel._confidence.set("")
+    assert live_panel._settings == YoloSettings()
+    assert live_panel._prediction is prediction
+    live_panel._redraw.assert_not_called()
+    assert "Invalid settings" in live_panel._validation.configure.call_args.kwargs["text"]
+    live_panel._confidence.set("0.8")
+    assert live_panel._settings.confidence == 0.8
+    assert live_panel._prediction is None
+    live_panel._redraw.assert_called_once()
+
+
+def test_color_selection_and_reset_apply_without_confirmation(live_panel):
+    with patch("open_svo2_viewer.yolo_ui.colorchooser.askcolor") as choose:
+        choose.return_value = ((18, 52, 86), "#123456")
+        live_panel._choose_color()
+        assert live_panel._settings.color == (18, 52, 86)
+        live_panel._redraw.assert_called_once()
+        choose.return_value = (None, None)
+        live_panel._choose_color()
+        assert live_panel._settings.color == (18, 52, 86)
+        live_panel._redraw.assert_called_once()
+    live_panel._reset_color()
+    assert live_panel._settings.color is None
+    assert live_panel._redraw.call_count == 2
