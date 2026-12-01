@@ -324,13 +324,13 @@ class Viewer:
             corrected = self._corrected_image
             assert corrected is not None
             image = corrected
-        image = self.yolo.display(
-            (self._image_revision, self.frame.index, self._rotation), image)
         width = image.shape[1] // 2
         if self.view_mode == "left":
             image = image[:, :width]
         elif self.view_mode == "right":
             image = image[:, width:]
+        image = self.yolo.display(
+            (self._image_revision, self.frame.index, self._rotation, self.view_mode), image)
         return np.rot90(image, self._rotation)
 
     def _rotate(self, turns: int) -> None:

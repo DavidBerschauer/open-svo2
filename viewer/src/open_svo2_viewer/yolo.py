@@ -12,14 +12,14 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-# Recording/correction revision, original frame index, display rotation.
-FrameKey = tuple[int, int, int]
+# Recording/correction revision, original frame index, display rotation, view.
+FrameKey = tuple[int, int, int, str]
 
 
 @dataclass
 class Prediction:
     image: NDArray[np.uint8]
-    counts: tuple[int, int]
+    counts: tuple[int | None, int | None]
     seconds: float
 
 
@@ -27,7 +27,7 @@ class Backend(Protocol):
     task: str
 
     def predict(
-        self, image: NDArray[np.uint8], rotation: int, confidence: float,
+        self, image: NDArray[np.uint8], rotation: int, confidence: float, view: str,
     ) -> Prediction: ...
 
 
@@ -35,7 +35,7 @@ class YoloBackend:
     """Local trusted .pt checkpoints only; NumPy input/output is RGB.
 
     Each camera is oriented like the display for inference, then annotations
-    are rotated back before reassembling the unrotated stereo image.
+    are rotated back. Single-camera input is already selected by the viewer.
     """
 
     def __init__(self, path: str):
@@ -62,24 +62,31 @@ class YoloBackend:
         self._device = "mps" if torch.backends.mps.is_available() else None
 
     def predict(
-        self, image: NDArray[np.uint8], rotation: int, confidence: float,
+        self, image: NDArray[np.uint8], rotation: int, confidence: float, view: str,
     ) -> Prediction:
         from ultralytics.engine.results import Results
 
-        if image.ndim != 3 or image.shape[2] != 3 or image.shape[1] % 2:
-            raise ValueError("YOLO requires an RGB side-by-side stereo image of even width.")
+        if view not in ("side_by_side", "left", "right"):
+            raise ValueError(f"Unsupported YOLO view: {view}.")
+        if image.ndim != 3 or image.shape[2] != 3:
+            raise ValueError("YOLO requires an RGB image.")
+        cameras = (image,)
+        if view == "side_by_side":
+            if image.shape[1] % 2:
+                raise ValueError("YOLO requires even width for a side-by-side stereo image.")
+            width = image.shape[1] // 2
+            cameras = (image[:, :width], image[:, width:])
         start = perf_counter()
-        width = image.shape[1] // 2
         sources = [
             np.ascontiguousarray(np.rot90(camera, rotation)[..., ::-1])
-            for camera in (image[:, :width], image[:, width:])
+            for camera in cameras
         ]
         results = self._model.predict(
             source=sources, conf=confidence, device=self._device, imgsz=640,
             verbose=False, save=False, stream=False,
         )
-        if not isinstance(results, list) or len(results) != 2:
-            raise ValueError("YOLO did not return one result per camera.")
+        if not isinstance(results, list) or len(results) != len(sources):
+            raise ValueError("YOLO did not return one result per displayed camera.")
         images = []
         counts = []
         for result, source in zip(results, sources, strict=True):
@@ -93,7 +100,9 @@ class YoloBackend:
             counts.append(len(result.boxes))
         return Prediction(
             image=np.concatenate(images, axis=1),
-            counts=(counts[0], counts[1]), seconds=perf_counter() - start,
+            counts=(counts[0] if view != "right" else None,
+                    counts[-1] if view != "left" else None),
+            seconds=perf_counter() - start,
         )
 
 
@@ -186,7 +195,7 @@ class YoloWorker:
             elif request is not None and model is not None:
                 key, image, confidence = request
                 try:
-                    prediction = model.predict(image, key[2], confidence)
+                    prediction = model.predict(image, key[2], confidence, key[3])
                     event = Event(generation, "prediction", key, prediction)
                 except Exception as e:
                     event = Event(generation, "error", key, message=f"YOLO inference failed: {e}")

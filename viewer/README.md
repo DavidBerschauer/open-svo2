@@ -148,9 +148,10 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
   draw masks. The model/task, per-camera detection counts, and inference time
   appear next to the controls. The confidence threshold is 0.25, with inference
   image size 640 (Ultralytics preserves aspect ratio and maps overlays back).
-- Left and right cameras are always inferred **separately**. Side-by-side shows
-  both annotated images; Left or Right shows only that camera's annotations.
-  Changing the view or zooming does not trigger redundant inference.
+- Inference runs **only on the selected camera(s)**: Left or Right submits
+  exactly one camera image; Side-by-side submits both cameras separately.
+  Changing the view triggers fresh inference and invalidates previous overlays.
+  Zooming does not trigger redundant inference.
 - Inference uses the full per-camera images after optional undistortion and
   with the selected display rotation. Overlays follow selection, rotation,
   pan, and zoom. Frames in the raw cache, timestamps, and exports are untouched.
@@ -159,7 +160,7 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
   the model but clears previous results.
 - A dedicated worker owns the model. The newest pending frame replaces older
   requests during scrubbing/playback. Results are displayed only when they
-  match the recording, frame, correction settings, orientation, and model.
+  match the recording, frame, correction settings, orientation, view, and model.
   Pending inference shows an unannotated image, never stale boxes on a new
   frame. If inference cannot keep up with playback, pause to inspect a frame;
   decoding/playback does not wait for inference. Only the current annotated
@@ -170,7 +171,8 @@ uv run --project viewer --extra yolo --extra undistort svo2-viewer recording.svo
 
 The official [Ultralytics headless distribution](https://docs.ultralytics.com/quickstart/)
 provides the same API without a second GUI/OpenCV distribution. PyTorch,
-Ultralytics, and their dependencies are optional and **not** installed by the
+Ultralytics, `dill` (needed by some training checkpoints), and their dependencies
+are optional and **not** installed by the
 core library or default viewer. Inference is local; the viewer enables
 Ultralytics offline mode and disables automatic dependency installation before
 importing it. No recordings or images are uploaded and no pretrained weights

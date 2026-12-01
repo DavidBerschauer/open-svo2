@@ -107,15 +107,15 @@ def test_undistortion_before_selection_and_rotation_is_cached(viewer):
 ])
 def test_yolo_annotations_follow_view_and_rotation(viewer, mode, indices):
     image = viewer.frame.image.copy()
-    annotated = image + 20
+    annotated = image[:, indices] + 20
     viewer.yolo.display.side_effect = lambda key, pixels: annotated
     viewer.view_mode = mode
     viewer._rotation = 1
     actual = viewer._current_image()
-    np.testing.assert_array_equal(actual, np.rot90(annotated[:, indices], 1))
+    np.testing.assert_array_equal(actual, np.rot90(annotated, 1))
     key, submitted = viewer.yolo.display.call_args.args
-    assert key == (0, viewer.frame.index, 1)
-    np.testing.assert_array_equal(submitted, image)
+    assert key == (0, viewer.frame.index, 1, mode)
+    np.testing.assert_array_equal(submitted, image[:, indices])
     np.testing.assert_array_equal(viewer.frame.image, image)
 
 
