@@ -18,6 +18,7 @@ svo2-viewer = "open_svo2_viewer.app:main"
 
 [project.optional-dependencies]
 yolo = [
+    "dill>=0.3.8,<0.5",
     "ultralytics-opencv-headless>=8.4,<9",
     "opencv-python-headless>=4.10,<4.12",
 ]

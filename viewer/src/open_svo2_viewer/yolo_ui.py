@@ -100,14 +100,21 @@ class YoloPanel(ttk.Frame):
                 self._status.configure(text=event.message, foreground="#e06060")
                 self._redraw()
             elif (
-                event.kind == "prediction" and event.key == self._key
+                event.kind == "prediction" and event.key is not None and event.key == self._key
                 and event.prediction is not None and self._enabled.get()
             ):
                 self._prediction = event.prediction
-                left, right = event.prediction.counts
+                counts = "  ".join(
+                    f"{camera}: {count}"
+                    for camera, count in zip(("Left", "Right"), event.prediction.counts)
+                    if count is not None
+                )
+                scope = (
+                    "both cameras" if event.key[3] == "side_by_side"
+                    else f"{event.key[3]} camera"
+                )
                 self._status.configure(text=(
-                    f"Left: {left}  Right: {right}  ·  "
-                    f"{event.prediction.seconds * 1000:.0f} ms (both cameras)"
+                    f"{counts}  ·  {event.prediction.seconds * 1000:.0f} ms ({scope})"
                 ), foreground="")
                 self._redraw()
         self._poll_job = self.after(30, self._poll)
