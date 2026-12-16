@@ -130,15 +130,24 @@ Enable **Export mode** in the toolbar to open the export controls:
 The export uses a dedicated decoder/thread and bounded cache, independently of
 the preview; scrubbing and playback remain available. Running exports lock the
 selection and prevent file changes or hiding export mode. Options and destination
-are captured at the start; edits during a job affect only the next export.
+and viewer rotation are captured at the start; edits during a job affect only
+the next export.
 **Cancel** stops after the current decode/write completes. Closing the viewer
 asks before cancelling an active export. Completed images and the partial
 `frames.csv` remain after cancellation; failures are reported explicitly and
 can also leave partial output. Use another empty folder to retry.
 
-Exports contain **raw decoded images**, not the zoomed viewport, preview
-rotation, or optional undistortion. PNG preserves pixels losslessly; JPEG
-uses lossy 4:2:0 encoding. Filenames retain original zero-based frame indices.
+Exports contain decoded images **with the viewer rotation at export start**,
+not the zoomed viewport or optional undistortion. Camera selection happens
+before rotation; Side-by-side rotates the entire stereo image, while Split
+rotates each camera independently. PNG preserves pixels losslessly; JPEG
+uses lossy 4:2:0 encoding. Filenames follow
+`{camera_serial}_{unix_timestamp_ms}_{left|right|side-by-side}.png` (or `.jpg`).
+For example: `45231942_1794486486217_left.png`. Integer Unix milliseconds
+are truncated directly from the exact nanosecond timestamp, without rounding
+or floating-point conversion. Split writes separate `_left`/`_right` files.
+If two images from the same camera fall within the same millisecond, export
+fails explicitly rather than overwriting or changing the requested naming scheme.
 `frames.csv` records the filename, original index, camera, exact Unix nanoseconds,
 and decimal Unix milliseconds for every image. Split images share a timestamp.
 No new optional dependencies are required.

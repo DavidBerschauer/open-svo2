@@ -198,6 +198,11 @@ def test_image_export_and_exact_timestamp_csv(recording, tmp_path, image_format,
         rows = list(csv.DictReader(f))
     assert len(rows) == (2 if stereo == "split" else 1)
     for row in rows:
+        extension = "png" if image_format == "png" else "jpg"
+        assert row["filename"] == (
+            f"12345678_{expected.timestamp_ns // 1_000_000}_"
+            f"{row['camera'].replace('_', '-')}.{extension}"
+        )
         assert int(row["index"]) == expected.index
         assert int(row["timestamp_ns"]) == expected.timestamp_ns
         ms, fraction = row["timestamp_ms"].split(".")
@@ -307,11 +312,62 @@ def test_indexed_export_b_frames_and_last_frame(codec, tmp_path):
             next(image.decode(video=0)).to_ndarray(format="rgb24"), expected[-1].right)
 
 
+@pytest.mark.parametrize("rotation", [1, 2, 3])
+@pytest.mark.parametrize("stereo", ["left", "right", "side_by_side", "split"])
+def test_export_rotation_after_camera_selection(recording, tmp_path, monkeypatch, rotation, stereo):
+    from open_svo2 import DecodedFrame, VideoReader
+
+    original = VideoReader.get_frame
+    pixels = np.arange(180, dtype=np.uint8).reshape(6, 10, 3)
+
+    def asymmetric_frame(self, index):
+        frame = original(self, index)
+        return DecodedFrame(pixels, frame.index, frame.timestamp, frame.timestamp_ns)
+
+    monkeypatch.setattr(VideoReader, "get_frame", asymmetric_frame)
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    output = tmp_path / "frames"
+    images_from_svo2(
+        str(source), str(output), start_frame=3, end_frame=3, stereo=stereo, rotation=rotation,
+    )
+    with (output / "frames.csv").open() as manifest:
+        rows = list(csv.DictReader(manifest))
+    for row in rows:
+        camera = row["camera"]
+        selected = pixels if camera == "side_by_side" else (
+            pixels[:, :5] if camera == "left" else pixels[:, 5:])
+        with av.open(str(output / row["filename"])) as image:
+            actual = next(image.decode(video=0)).to_ndarray(format="rgb24")
+        np.testing.assert_array_equal(actual, np.rot90(selected, rotation))
+
+
+def test_millisecond_filename_collision_never_overwrites(recording, tmp_path, monkeypatch):
+    from open_svo2 import DecodedFrame, VideoReader
+
+    original = VideoReader.get_frame
+
+    def near_identical_timestamps(self, index):
+        frame = original(self, index)
+        return DecodedFrame(frame.image, frame.index, frame.timestamp, ORIGIN + index)
+
+    monkeypatch.setattr(VideoReader, "get_frame", near_identical_timestamps)
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    output = tmp_path / "frames"
+    with pytest.raises(FileExistsError):
+        images_from_svo2(str(source), str(output), start_frame=0, end_frame=1, stereo="left")
+    assert len(list(output.glob("*.png"))) == 1
+    with (output / "frames.csv").open() as manifest:
+        rows = list(csv.DictReader(manifest))
+    assert len(rows) == 1 and rows[0]["index"] == "0"
+
+
 @pytest.mark.parametrize("options", [
     {"start_frame": 2}, {"start_frame": 4, "end_frame": 3},
     {"start_frame": 0, "end_frame": 24},
     {"start_frame": 0, "end_frame": 1, "start": 1},
-    {"png_compression": 10}, {"jpeg_qscale": 1},
+    {"png_compression": 10}, {"jpeg_qscale": 1}, {"rotation": 4},
 ])
 def test_export_invalid_options_do_not_create_output(recording, tmp_path, options):
     source = tmp_path / "source.svo2"

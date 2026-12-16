@@ -54,6 +54,7 @@ def test_worker_reports_success_cancellation_and_errors_without_tk_calls(panel, 
     def export(*args, **kwargs):
         assert kwargs["start_frame"] == 2 and kwargs["end_frame"] == 4
         assert kwargs["jpeg_qscale"] == 8 and kwargs["stereo"] == "right"
+        assert kwargs["rotation"] == 3
         kwargs["progress"](1)
         if failure is not None:
             raise failure
@@ -61,7 +62,7 @@ def test_worker_reports_success_cancellation_and_errors_without_tk_calls(panel, 
         return 3
 
     with patch("open_svo2_viewer.export.images_from_svo2", side_effect=export):
-        panel._run("source.svo2", "frames", 2, 4, "jpeg", "right", 6, 8)
+        panel._run("source.svo2", "frames", 2, 4, "jpeg", "right", 6, 8, 3)
     events = []
     while not panel._events.empty():
         events.append(panel._events.get_nowait())
@@ -82,3 +83,18 @@ def test_progress_includes_counts_percent_eta_and_completion_unlocks(panel):
     assert not panel.active
     panel._start_button.configure.assert_called_with(state="normal")
     panel._cancel_button.configure.assert_called_with(state="disabled")
+
+
+def test_export_captures_viewer_rotation_at_start(panel, tmp_path):
+    panel._current_rotation = Mock(return_value=3)
+    for attribute, value in {
+        "_output": str(tmp_path / "frames"), "_compression": "6", "_quality": "2",
+        "_format": "png", "_stereo": "side_by_side",
+    }.items():
+        setattr(panel, attribute, Mock(get=Mock(return_value=value)))
+    with patch("open_svo2_viewer.export.threading.Thread") as thread:
+        panel._start()
+        panel._current_rotation.return_value = 1
+    assert panel.active
+    assert thread.call_args.kwargs["args"][-1] == 3
+    thread.return_value.start.assert_called_once()
