@@ -106,7 +106,7 @@ class Viewer:
         ).pack(side="right", padx=6)
         self.export = ExportPanel(
             root, lambda: self.frame.index if self.frame is not None else None,
-            self._render_timeline,
+            self._render_timeline, lambda: self._rotation,
         )
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)

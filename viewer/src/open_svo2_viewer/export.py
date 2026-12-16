@@ -15,10 +15,11 @@ from open_svo2 import images_from_svo2
 class ExportPanel(ttk.Frame):
     def __init__(
         self, parent: tk.Misc, current_frame: Callable[[], int | None],
-        changed: Callable[[], None],
+        changed: Callable[[], None], current_rotation: Callable[[], int],
     ):
         super().__init__(parent, padding=6)
         self._current_frame = current_frame
+        self._current_rotation = current_rotation
         self._changed = changed
         self.path: str | None = None
         self.start = 0
@@ -74,7 +75,7 @@ class ExportPanel(ttk.Frame):
         self._progress = ttk.Progressbar(self, mode="determinate")
         self._progress.pack(fill="x")
         self._status = ttk.Label(
-            self, text="Inclusive range · raw images only (no preview rotation/undistortion).")
+            self, text="Inclusive range · viewer rotation included · no crop/undistortion.")
         self._status.pack(anchor="w", pady=3)
         self._protect_inputs(self)
         self._poll_job = self.after(100, self._poll)
@@ -94,7 +95,7 @@ class ExportPanel(ttk.Frame):
         self._range.configure(text="Waiting for recording metadata…")
         self._progress.configure(value=0)
         self._status.configure(
-            text="Inclusive range · raw images only (no preview rotation/undistortion).",
+            text="Inclusive range · viewer rotation included · no crop/undistortion.",
             foreground="",
         )
 
@@ -167,10 +168,11 @@ class ExportPanel(ttk.Frame):
         self._start_button.configure(state="disabled")
         self._cancel_button.configure(state="normal")
         self._status.configure(text=f"Exporting 0/{self._total} · ETA calculating…", foreground="")
+        rotation = self._current_rotation()
         self._thread = threading.Thread(
             target=self._run,
             args=(self.path, str(directory), self.start, self.end, image_format, stereo,
-                  compression, quality),
+                  compression, quality, rotation),
             name="svo2-export",
         )
         self._thread.start()
@@ -179,7 +181,7 @@ class ExportPanel(ttk.Frame):
         self, path: str, output: str, start: int, end: int,
         image_format: Literal["png", "jpeg"],
         stereo: Literal["side_by_side", "left", "right", "split"],
-        compression: int, quality: int,
+        compression: int, quality: int, rotation: int,
     ) -> None:
         last_report = 0.0
 
@@ -194,6 +196,7 @@ class ExportPanel(ttk.Frame):
             count = images_from_svo2(
                 path, output, start_frame=start, end_frame=end, image_format=image_format,
                 stereo=stereo, png_compression=compression, jpeg_qscale=quality,
+                rotation=rotation,
                 progress=progress, cancelled=self._cancel.is_set,
             )
             self._events.put((

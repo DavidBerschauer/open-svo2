@@ -476,14 +476,15 @@ def images_from_svo2(
     end_frame: int | None = None,
     png_compression: int = 6,
     jpeg_qscale: int = 2,
+    rotation: int = 0,
     progress: Callable[[int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> int:
     """Export decoded frames to an image directory; return the number of frames.
 
-    PNG is lossless; JPEG is lossy. Filenames use the original frame index:
-    ``frame_00000000.png`` or, for split stereo, ``frame_00000000_left.png``
-    and ``frame_00000000_right.png``. The accompanying ``frames.csv`` maps each
+    PNG is lossless; JPEG is lossy. Filenames use
+    ``{serial}_{unix_ms}_{left|right|side-by-side}.{png|jpg}``, with integer
+    Unix milliseconds truncated from the exact timestamp. The accompanying ``frames.csv`` maps each
     image to its frame index, exact integer Unix nanoseconds, and Unix milliseconds
     as an exact decimal string (six fractional digits, not a floating-point value).
     Split stereo images share the same timestamp. Existing files, including the
@@ -493,6 +494,9 @@ def images_from_svo2(
     Alternatively supply inclusive zero-based ``start_frame``/``end_frame``
     with a file path (not a caller-owned reader); do not combine with time ranges.
     PNG compression is 0–9; JPEG qscale is 2–31 (lower is better).
+    ``rotation`` is 0–3 counterclockwise quarter turns, applied after camera
+    selection (each image independently for split export). Filename collisions
+    within the same millisecond raise FileExistsError, never overwrite.
     ``progress`` receives completed source-frame counts. Cancellation raises
     InterruptedError and retains completed images and their partial CSV.
     """
@@ -502,6 +506,11 @@ def images_from_svo2(
         raise ValueError(f"Unsupported stereo layout: {stereo}.")
     if not 0 <= png_compression <= 9 or not 2 <= jpeg_qscale <= 31:
         raise ValueError("PNG compression must be 0–9 and JPEG qscale 2–31.")
+    if not isinstance(rotation, int) or rotation not in (0, 1, 2, 3):
+        raise ValueError("Rotation must be 0–3 counterclockwise quarter turns.")
+    if metadata is None:
+        metadata = Metadata.from_mcap(mcap)
+    serial = metadata.header.serial_number
     if start_frame is not None or end_frame is not None:
         if (not isinstance(mcap, str) or start_frame is None or end_frame is None
                 or not 0 <= start_frame <= end_frame or start != 0 or duration is not None):
@@ -544,6 +553,7 @@ def images_from_svo2(
                 else:
                     images = [("side_by_side", frame.image)]
                 for camera, image in images:
+                    image = np.ascontiguousarray(np.rot90(image, rotation))
                     encoder = av.CodecContext.create(
                         "png" if image_format == "png" else "mjpeg", "w")
                     if not isinstance(encoder, av.VideoCodecContext):
@@ -558,8 +568,9 @@ def images_from_svo2(
                         encoder.options = {"qmin": str(jpeg_qscale), "qmax": str(jpeg_qscale)}
                     rgb_frame = av.VideoFrame.from_ndarray(image, format="rgb24")
                     packets = encoder.encode(rgb_frame) + encoder.encode(None)
-                    suffix = f"_{camera}" if stereo == "split" else ""
-                    path = directory / f"frame_{frame.index:08d}{suffix}.{extension}"
+                    camera_name = camera.replace("_", "-")
+                    path = directory / (
+                        f"{serial}_{frame.timestamp_ns // 1_000_000}_{camera_name}.{extension}")
                     with path.open("xb") as f:
                         for packet in packets:
                             f.write(bytes(packet))
