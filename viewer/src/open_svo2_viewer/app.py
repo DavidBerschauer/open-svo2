@@ -6,11 +6,12 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
 from .calibration import Undistorter
+from .export import ExportPanel
 from .render import canvas_to_source, nearest_index, rect_view, sample_viewport, to_ppm
 from .sidebar import Sidebar
 from .source import FrameSource
@@ -98,6 +99,15 @@ class Viewer:
         ttk.Button(
             toolbar, text="Metadata", takefocus=0, command=self._toggle_sidebar,
         ).pack(side="right", padx=8)
+        self._export_mode = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            toolbar, text="Export mode", variable=self._export_mode, command=self._toggle_export,
+            takefocus=0,
+        ).pack(side="right", padx=6)
+        self.export = ExportPanel(
+            root, lambda: self.frame.index if self.frame is not None else None,
+            self._render_timeline,
+        )
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -151,12 +161,19 @@ class Viewer:
 
     def open_file(self, path: str) -> None:
         """Load an SVO2 file, replacing any currently opened one."""
+        if self.export.active:
+            messagebox.showwarning(
+                "Export running", "Cancel or finish the export before opening another recording.",
+                parent=self.root,
+            )
+            return
         self._stop_playback()
         if self.source is not None:
             self.source.close()
         self.source = FrameSource(
             path, max_cache_bytes=self._cache_mb << 20, prefetch=self._prefetch)
         self.frame = None
+        self.export.set_recording(path)
         self.sidebar.reset()
         self.target = 0
         self.frame_count = 0
@@ -187,6 +204,16 @@ class Viewer:
         else:
             self._body.add(self.sidebar, weight=0)
         self._sidebar_visible = not self._sidebar_visible
+
+    def _toggle_export(self) -> None:
+        if self._export_mode.get():
+            self._stop_playback()
+            self.export.pack(fill="x", before=self.timeline)
+        elif self.export.active:
+            self._export_mode.set(True)
+        else:
+            self.export.pack_forget()
+        self._render_timeline()
 
     def _set_undistorter(self, undistorter: Undistorter | None) -> None:
         self._undistorter = undistorter
@@ -256,6 +283,7 @@ class Viewer:
         self._play_job = self.root.after(PLAY_TICK_MS, self._play_tick)
 
     def _on_scrub(self, event) -> None:
+        self.timeline.focus_set()
         if self.timestamps is None or len(self.timestamps) < 2:
             return
         width = max(self.timeline.winfo_width(), 2)
@@ -271,6 +299,7 @@ class Viewer:
             if kind == "ready":
                 self.frame_count = payload["frame_count"]
                 self.timestamps = payload["timestamps_ns"]
+                self.export.set_frame_count(self.frame_count)
                 self.sidebar.set_recording(payload["metadata"], payload["details"])
                 self.seek(0)
             elif kind == "frame":
@@ -295,10 +324,16 @@ class Viewer:
         self.root.after(30, self._poll)
 
     def _on_close(self) -> None:
+        if self.export.active and not messagebox.askyesno(
+            "Cancel export?", "Cancel the running export and close? Partial files will remain.",
+            parent=self.root,
+        ):
+            return
         self._stop_playback()
         if self.source is not None:
             self.source.close()
         self.sidebar.close()
+        self.export.close()
         self.root.destroy()
 
     # -- image view ----------------------------------------------------------
@@ -396,6 +431,7 @@ class Viewer:
             self._zoom_step(event.x, event.y, math.exp(delta * 0.06))
 
     def _on_pan_start(self, event) -> None:
+        self.canvas.focus_set()
         image = self._current_image()
         if image is None:
             return
@@ -415,6 +451,7 @@ class Viewer:
     # -- rectangle zoom ------------------------------------------------------
 
     def _on_rect_start(self, event) -> None:
+        self.canvas.focus_set()
         if self.frame is None:
             return
         self._drag = None
@@ -483,6 +520,21 @@ class Viewer:
                         fill=BUFFERED, outline="")
                     start = px
                 previous = px
+        if self._export_mode.get() and self.export.frame_count:
+            left, right = x_of(self.export.start), x_of(self.export.end)
+            c.create_rectangle(
+                left, TRACK_TOP - 2, max(left + 2, right), TRACK_BOTTOM + 2,
+                outline="#efb44b", width=2, tags="export-range",
+            )
+            for px, label in ((left, "IN"), (right, "OUT")):
+                c.create_line(
+                    px, TRACK_TOP - 2, px, TIMELINE_HEIGHT,
+                    fill="#efb44b", width=2, tags="export-range",
+                )
+                c.create_text(
+                    px, TRACK_BOTTOM + 7, text=label, anchor="w" if label == "IN" else "e",
+                    fill="#efb44b", font=("TkDefaultFont", 8), tags="export-range",
+                )
         x = x_of(self.target)
         c.create_line(x, 4, x, TIMELINE_HEIGHT - 4, fill=PLAYHEAD, width=2)
         duration_ms = (last - first) // 10**6
