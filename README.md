@@ -74,6 +74,12 @@ uv run --project viewer svo2-viewer recording.svo2
 For optional display-only lens undistortion, add `--extra undistort` before
 `svo2-viewer`. The core library and default viewer require no OpenCV.
 
+The viewer's **Export mode** selects an inclusive start/end frame range on
+the timeline and exports PNG/JPEG sequences with camera selection, compression,
+destination chooser, progress, ETA, and cancellation. Every image is mapped to
+its exact recording timestamp in `frames.csv`. See
+[frame sequence export](viewer/README.md#exporting-frame-sequences).
+
 To export the same range as separate left/right PNG images:
 
 ```sh

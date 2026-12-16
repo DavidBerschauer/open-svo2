@@ -248,6 +248,112 @@ def test_existing_video_exports(recording, tmp_path):
     assert raw_path.stat().st_size > 0
 
 
+@pytest.mark.parametrize("bounds", [(3, 7), (0, 0), (23, 23)])
+def test_indexed_image_export_is_inclusive_with_exact_timestamps(recording, tmp_path, bounds):
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    output = tmp_path / "frames"
+    progress = []
+    start, end = bounds
+    expected = list(iter_frames(str(source)))[start:end + 1]
+    assert images_from_svo2(
+        str(source), str(output), start_frame=start, end_frame=end,
+        stereo="split", progress=progress.append,
+    ) == end - start + 1
+    assert progress == list(range(1, end - start + 2))
+    with (output / "frames.csv").open() as manifest:
+        rows = list(csv.DictReader(manifest))
+    assert [int(r["index"]) for r in rows] == [
+        f.index for f in expected for _ in range(2)]
+    assert [int(r["timestamp_ns"]) for r in rows] == [
+        f.timestamp_ns for f in expected for _ in range(2)]
+    with av.open(str(output / rows[0]["filename"])) as image:
+        np.testing.assert_array_equal(
+            next(image.decode(video=0)).to_ndarray(format="rgb24"), expected[0].left)
+
+
+def test_indexed_export_cancellation_retains_consistent_partial_manifest(recording, tmp_path):
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    output = tmp_path / "frames"
+    progress = []
+    with pytest.raises(InterruptedError, match="cancelled"):
+        images_from_svo2(
+            str(source), str(output), start_frame=2, end_frame=10,
+            progress=progress.append, cancelled=lambda: len(progress) == 2,
+        )
+    with (output / "frames.csv").open() as manifest:
+        rows = list(csv.DictReader(manifest))
+    assert [int(row["index"]) for row in rows] == [2, 3]
+    assert len(list(output.glob("*.png"))) == 2
+    with pytest.raises(FileExistsError):
+        images_from_svo2(str(source), str(output), start_frame=2, end_frame=10)
+
+
+@pytest.mark.parametrize("codec", ["h264", "hevc"])
+def test_indexed_export_b_frames_and_last_frame(codec, tmp_path):
+    source = tmp_path / "source.svo2"
+    source.write_bytes(make_recording(codec, b_frames=2))
+    expected = list(iter_frames(str(source)))
+    output = tmp_path / "frames"
+    assert images_from_svo2(
+        str(source), str(output), start_frame=19, end_frame=23, stereo="right",
+    ) == 5
+    with (output / "frames.csv").open() as manifest:
+        rows = list(csv.DictReader(manifest))
+    assert [int(r["index"]) for r in rows] == list(range(19, 24))
+    with av.open(str(output / rows[-1]["filename"])) as image:
+        np.testing.assert_array_equal(
+            next(image.decode(video=0)).to_ndarray(format="rgb24"), expected[-1].right)
+
+
+@pytest.mark.parametrize("options", [
+    {"start_frame": 2}, {"start_frame": 4, "end_frame": 3},
+    {"start_frame": 0, "end_frame": 24},
+    {"start_frame": 0, "end_frame": 1, "start": 1},
+    {"png_compression": 10}, {"jpeg_qscale": 1},
+])
+def test_export_invalid_options_do_not_create_output(recording, tmp_path, options):
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    output = tmp_path / "frames"
+    with pytest.raises(ValueError):
+        images_from_svo2(str(source), str(output), **options)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("image_format,option,values", [
+    ("png", "png_compression", (0, 9)), ("jpeg", "jpeg_qscale", (2, 31)),
+])
+def test_export_compression_changes_actual_encoded_output(
+    recording, tmp_path, image_format, option, values, monkeypatch,
+):
+    from open_svo2 import DecodedFrame, VideoReader
+
+    original = VideoReader.get_frame
+    noise = np.random.default_rng(42).integers(0, 256, (128, 256, 3), dtype=np.uint8)
+    noise[:, 128:] = 0
+
+    def textured_frame(self, index):
+        frame = original(self, index)
+        return DecodedFrame(noise, frame.index, frame.timestamp, frame.timestamp_ns)
+
+    monkeypatch.setattr(VideoReader, "get_frame", textured_frame)
+    source = tmp_path / "source.svo2"
+    source.write_bytes(recording)
+    sizes = []
+    for value in values:
+        output = tmp_path / str(value)
+        images_from_svo2(
+            str(source), str(output), start_frame=4, end_frame=4,
+            image_format=image_format, **{option: value},
+        )
+        extension = "png" if image_format == "png" else "jpg"
+        image = next(output.glob(f"*.{extension}"))
+        sizes.append(image.stat().st_size)
+    assert sizes[0] > sizes[1]
+
+
 def write_recording(recording: bytes, tmp_path) -> str:
     path = tmp_path / "recording.svo2"
     path.write_bytes(recording)
