@@ -61,6 +61,7 @@ class Viewer:
         self._rect_item = None
         self._resize_job = None
         self._error = None
+        self._loading_since: float | None = None
         self._playing = False
         self._play_job = None
         self._play_anchor = (0.0, 0)    # (wall time, Unix ns at anchor)
@@ -70,6 +71,10 @@ class Viewer:
 
         self._body = ttk.Panedwindow(root, orient="horizontal")
         self.canvas = tk.Canvas(self._body, bg=BG, highlightthickness=0, cursor="tcross")
+        self._loading_label = tk.Label(
+            self.canvas, bg=BG, fg="#efb44b", padx=12, pady=6,
+            font=("TkDefaultFont", 12, "bold"),
+        )
         self.sidebar = Sidebar(self._body, self._set_undistorter)
         self._body.add(self.canvas, weight=1)
         self._body.add(self.sidebar, weight=0)
@@ -173,6 +178,8 @@ class Viewer:
         self.root.title(f"SVO2 Viewer — {Path(path).name}")
         self.status_left.configure(fg=TEXT, text=f"Opening {Path(path).name} …")
         self.status_right.configure(text="")
+        self._loading_since = None
+        self._render_loading()
 
     def _on_open(self) -> None:
         path = filedialog.askopenfilename(
@@ -213,8 +220,10 @@ class Viewer:
                 and self.frame.index == index:
             return
         self.target = index
+        self._error = None
         self.source.request(index)
         self._render_timeline()
+        self._render_loading()
 
     def toggle_play(self) -> None:
         """Start or stop real-time playback (frames drop if decoding lags)."""
@@ -290,9 +299,39 @@ class Viewer:
                 self._render_timeline()
             elif kind == "error":
                 self._error = payload
+                self._stop_playback()
                 self.sidebar.show_error(payload)
                 self._render_status()
+        self._render_loading()
         self.root.after(30, self._poll)
+
+    def _render_loading(self) -> None:
+        pending = self.source is not None and (
+            self.timestamps is None or self.frame is None or self.frame.index != self.target
+        )
+        if not pending or self._error is not None:
+            self._loading_since = None
+            self._loading_label.place_forget()
+            return
+        now = time.monotonic()
+        if self._loading_since is None:
+            self._loading_since = now
+        elapsed = now - self._loading_since
+        dots = "." * (int(elapsed * 3) % 3 + 1)
+        if self.timestamps is None:
+            text = f"Opening recording{dots}  {elapsed:.1f} s"
+        else:
+            text = f"Loading frame {self.target + 1}/{self.frame_count}{dots}  {elapsed:.1f} s"
+            if self.frame is not None:
+                text += f"\nStill showing frame {self.frame.index + 1}"
+                if self._playing:
+                    lag = abs(
+                        int(self.timestamps[self.target]) - self.frame.timestamp_ns
+                    ) / 1e9
+                    text += f" · Playback buffering ({lag:.2f} s behind)"
+        self._loading_label.configure(text=text)
+        self._loading_label.place(relx=0.5, y=12, anchor="n")
+        self._loading_label.lift()
 
     def _on_close(self) -> None:
         self._stop_playback()
