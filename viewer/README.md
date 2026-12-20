@@ -33,6 +33,14 @@ Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
   Cached frames appear instantly; sequential steps decode in ~30 ms.
 - **Timeline**: green spans show buffered (cached) frames; the white playhead
   marks the current frame.
+- **Loading feedback**: an animated amber notice over the image appears while
+  opening a recording or waiting for a requested frame. It shows the requested
+  frame, the frame still displayed, and elapsed waiting time. During playback,
+  it also shows the recording-time lag as **Playback buffering**. The old image
+  stays visible, and the indicator disappears when the requested frame arrives.
+  Decode errors stop playback and remain visible in the status bar rather than
+  leaving an endless loading notice. The animation indicates a pending request
+  and a responsive UI, not a percentage or guarantee of decoder progress.
 - **Time display**: the status bar shows the relative time, the wall-clock
   time, and the Unix timestamp from the recording, all with millisecond
   precision. (For full-nanosecond exact timestamps use the library API or the

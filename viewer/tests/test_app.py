@@ -132,3 +132,79 @@ def test_export_mode_cannot_hide_active_job(viewer):
     viewer.export.active = False
     viewer._toggle_export()
     viewer.export.pack_forget.assert_called_once()
+
+
+@pytest.fixture
+def loading_viewer(viewer):
+    viewer.source = Mock()
+    viewer._loading_label = Mock()
+    viewer._loading_since = None
+    viewer._error = None
+    viewer._playing = False
+    viewer.frame_count = 4
+    viewer.timestamps = np.array([123, 1_000_000_123, 2_000_000_123, 3_000_000_123])
+    viewer.target = 2
+    viewer.root = Mock()
+    viewer.play_button = Mock()
+    viewer._play_job = None
+    viewer._render_timeline = Mock()
+    viewer.sidebar = Mock()
+    return viewer
+
+
+def test_seek_immediately_shows_requested_and_displayed_frames(loading_viewer):
+    loading_viewer.seek(3)
+    loading_viewer.source.request.assert_called_once_with(3)
+    text = loading_viewer._loading_label.configure.call_args.kwargs["text"]
+    assert "Loading frame 4/4" in text and "Still showing frame 1" in text
+    loading_viewer._loading_label.place.assert_called_once()
+
+
+def test_loading_animation_and_elapsed_time_survive_changing_playback_target(
+    loading_viewer, monkeypatch,
+):
+    monkeypatch.setattr("open_svo2_viewer.app.time.monotonic", lambda: 10.0)
+    loading_viewer._playing = True
+    loading_viewer._render_loading()
+    first = loading_viewer._loading_label.configure.call_args.kwargs["text"]
+    assert "Playback buffering (2.00 s behind)" in first
+    monkeypatch.setattr("open_svo2_viewer.app.time.monotonic", lambda: 10.4)
+    loading_viewer.target = 3
+    loading_viewer._render_loading()
+    text = loading_viewer._loading_label.configure.call_args.kwargs["text"]
+    assert "Loading frame 4/4.." in text and "0.4 s" in text
+    assert loading_viewer._loading_since == 10.0
+
+
+@pytest.mark.parametrize("state", ["ready", "error", "closed"])
+def test_loading_indicator_clears_on_completion_error_or_no_source(loading_viewer, state):
+    loading_viewer._render_loading()
+    if state == "ready":
+        loading_viewer.target = loading_viewer.frame.index
+    elif state == "error":
+        loading_viewer._error = "Decoder failed"
+    else:
+        loading_viewer.source = None
+    loading_viewer._render_loading()
+    assert loading_viewer._loading_since is None
+    loading_viewer._loading_label.place_forget.assert_called_once()
+
+
+def test_initial_recording_open_is_visibly_busy(loading_viewer):
+    loading_viewer.timestamps = None
+    loading_viewer.frame = None
+    loading_viewer._render_loading()
+    assert "Opening recording" in loading_viewer._loading_label.configure.call_args.kwargs["text"]
+
+
+def test_poll_ignores_stale_frame_until_requested_frame_arrives(loading_viewer):
+    stale = DecodedFrame(np.zeros((2, 6, 3), np.uint8), 1, 1.0, 1_000_000_123)
+    loading_viewer.source.poll.return_value = [("frame", stale)]
+    loading_viewer._poll()
+    assert loading_viewer.frame.index == 0
+    assert "Loading frame 3/4" in loading_viewer._loading_label.configure.call_args.kwargs["text"]
+    ready = DecodedFrame(stale.image, 2, 2.0, 2_000_000_123)
+    loading_viewer.source.poll.return_value = [("frame", ready)]
+    loading_viewer._poll()
+    assert loading_viewer.frame is ready
+    loading_viewer._loading_label.place_forget.assert_called_once()
