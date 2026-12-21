@@ -33,6 +33,14 @@ Options: `--cache-mb` (decoded-frame cache budget, default 1024 MiB) and
   Cached frames appear instantly; sequential steps decode in ~30 ms.
 - **Timeline**: green spans show buffered (cached) frames; the white playhead
   marks the current frame.
+- **Loading feedback**: an animated amber notice over the image appears while
+  opening a recording or waiting for a requested frame. It shows the requested
+  frame, the frame still displayed, and elapsed waiting time. During playback,
+  it also shows the recording-time lag as **Playback buffering**. The old image
+  stays visible, and the indicator disappears when the requested frame arrives.
+  Decode errors stop playback and remain visible in the status bar rather than
+  leaving an endless loading notice. The animation indicates a pending request
+  and a responsive UI, not a percentage or guarantee of decoder progress.
 - **Time display**: the status bar shows the relative time, the wall-clock
   time, and the Unix timestamp from the recording, all with millisecond
   precision. (For full-nanosecond exact timestamps use the library API or the
@@ -104,6 +112,53 @@ output. Raw factory parameters differ from SDK rectified/self-calibrated ones.
 Correction precedes left/right selection, rotation, and zoom. Only the displayed
 frame's corrected image is retained; raw cached frames and exports are untouched.
 Opening another recording clears the calibration and disables correction.
+
+## Exporting frame sequences
+
+Enable **Export mode** in the toolbar to open the export controls:
+
+1. Scrub or step to the desired first image and click **Set start = current frame**.
+2. Move to the last image and click **Set end = current frame**.
+3. The timeline outlines the selection in amber with **IN/OUT** markers. Both
+   endpoints are included; identical start/end exports one frame. The range
+   label uses the same one-based frame numbers as the viewer status bar.
+   Selecting a start after the end (or an end before the start) collapses the
+   range to that frame, so it remains valid. Initially the whole recording is selected.
+4. Choose PNG or JPEG and Side-by-side, Left, Right, or Split (two images per
+   source frame). PNG compression is **0–9** (0 = fastest/uncompressed,
+   9 = strongest lossless compression); JPEG qscale is **2–31**
+   (2 = highest quality/largest, 31 = lowest quality/smallest).
+   Only the selected format's compression setting affects its encoder.
+5. Choose an output folder with **Browse…** or edit its path. The default is
+   `<recording-name>_frames` next to the SVO2 file. Choose a new or empty folder;
+   existing files are never overwritten.
+6. Click **Export**. Progress shows completed source frames, percentage, and ETA.
+   Split counts source frames, not individual output images.
+
+The export uses a dedicated decoder/thread and bounded cache, independently of
+the preview; scrubbing and playback remain available. Running exports lock the
+selection and prevent file changes or hiding export mode. Options and destination
+and viewer rotation are captured at the start; edits during a job affect only
+the next export.
+**Cancel** stops after the current decode/write completes. Closing the viewer
+asks before cancelling an active export. Completed images and the partial
+`frames.csv` remain after cancellation; failures are reported explicitly and
+can also leave partial output. Use another empty folder to retry.
+
+Exports contain decoded images **with the viewer rotation at export start**,
+not the zoomed viewport or optional undistortion. Camera selection happens
+before rotation; Side-by-side rotates the entire stereo image, while Split
+rotates each camera independently. PNG preserves pixels losslessly; JPEG
+uses lossy 4:2:0 encoding. Filenames follow
+`{camera_serial}_{unix_timestamp_ms}_{left|right|side-by-side}.png` (or `.jpg`).
+For example: `45231942_1794486486217_left.png`. Integer Unix milliseconds
+are truncated directly from the exact nanosecond timestamp, without rounding
+or floating-point conversion. Split writes separate `_left`/`_right` files.
+If two images from the same camera fall within the same millisecond, export
+fails explicitly rather than overwriting or changing the requested naming scheme.
+`frames.csv` records the filename, original index, camera, exact Unix nanoseconds,
+and decimal Unix milliseconds for every image. Split images share a timestamp.
+No new optional dependencies are required.
 
 ## Key bindings
 

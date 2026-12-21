@@ -6,11 +6,12 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
 from .calibration import Undistorter
+from .export import ExportPanel
 from .render import canvas_to_source, nearest_index, rect_view, sample_viewport, to_ppm
 from .sidebar import Sidebar
 from .source import FrameSource
@@ -63,6 +64,7 @@ class Viewer:
         self._rect_item = None
         self._resize_job = None
         self._error = None
+        self._loading_since: float | None = None
         self._playing = False
         self._play_job = None
         self._play_anchor = (0.0, 0)    # (wall time, Unix ns at anchor)
@@ -73,6 +75,10 @@ class Viewer:
 
         self._body = ttk.Panedwindow(root, orient="horizontal")
         self.canvas = tk.Canvas(self._body, bg=BG, highlightthickness=0, cursor="tcross")
+        self._loading_label = tk.Label(
+            self.canvas, bg=BG, fg="#efb44b", padx=12, pady=6,
+            font=("TkDefaultFont", 12, "bold"),
+        )
         self.sidebar = Sidebar(self._body, self._set_undistorter)
         self._body.add(self.canvas, weight=1)
         self._body.add(self.sidebar, weight=0)
@@ -107,6 +113,15 @@ class Viewer:
         self.yolo = YoloPanel(self._body, self._render_image)
         self._body.add(self.yolo, weight=0)
         self._yolo_sidebar_visible = True
+        self._export_mode = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            toolbar, text="Export mode", variable=self._export_mode, command=self._toggle_export,
+            takefocus=0,
+        ).pack(side="right", padx=6)
+        self.export = ExportPanel(
+            root, lambda: self.frame.index if self.frame is not None else None,
+            self._render_timeline, lambda: self._rotation,
+        )
         self.timeline = tk.Canvas(
             root, height=TIMELINE_HEIGHT, bg=BG, highlightthickness=0)
         status = tk.Frame(root, bg=BG)
@@ -162,12 +177,19 @@ class Viewer:
 
     def open_file(self, path: str) -> None:
         """Load an SVO2 file, replacing any currently opened one."""
+        if self.export.active:
+            messagebox.showwarning(
+                "Export running", "Cancel or finish the export before opening another recording.",
+                parent=self.root,
+            )
+            return
         self._stop_playback()
         if self.source is not None:
             self.source.close()
         self.source = FrameSource(
             path, max_cache_bytes=self._cache_mb << 20, prefetch=self._prefetch)
         self.frame = None
+        self.export.set_recording(path)
         self.sidebar.reset()
         self.target = 0
         self.frame_count = 0
@@ -184,6 +206,8 @@ class Viewer:
         self.root.title(f"SVO2 Viewer — {Path(path).name}")
         self.status_left.configure(fg=TEXT, text=f"Opening {Path(path).name} …")
         self.status_right.configure(text="")
+        self._loading_since = None
+        self._render_loading()
 
     def _on_open(self) -> None:
         path = filedialog.askopenfilename(
@@ -195,8 +219,10 @@ class Viewer:
     def _toggle_sidebar(self) -> None:
         if self._sidebar_visible:
             self._body.forget(self.sidebar)
+        elif self._yolo_sidebar_visible:
+            self._body.insert(str(self.yolo), self.sidebar, weight=0)
         else:
-            self._body.insert(1, self.sidebar, weight=0)
+            self._body.add(self.sidebar, weight=0)
         self._sidebar_visible = not self._sidebar_visible
 
     def _toggle_yolo_sidebar(self) -> None:
@@ -205,6 +231,16 @@ class Viewer:
         else:
             self._body.add(self.yolo, weight=0)
         self._yolo_sidebar_visible = not self._yolo_sidebar_visible
+
+    def _toggle_export(self) -> None:
+        if self._export_mode.get():
+            self._stop_playback()
+            self.export.pack(fill="x", before=self.timeline)
+        elif self.export.active:
+            self._export_mode.set(True)
+        else:
+            self.export.pack_forget()
+        self._render_timeline()
 
     def _set_undistorter(self, undistorter: Undistorter | None) -> None:
         self._image_revision += 1
@@ -233,8 +269,10 @@ class Viewer:
                 and self.frame.index == index:
             return
         self.target = index
+        self._error = None
         self.source.request(index)
         self._render_timeline()
+        self._render_loading()
 
     def toggle_play(self) -> None:
         """Start or stop real-time playback (frames drop if decoding lags)."""
@@ -292,6 +330,7 @@ class Viewer:
             if kind == "ready":
                 self.frame_count = payload["frame_count"]
                 self.timestamps = payload["timestamps_ns"]
+                self.export.set_frame_count(self.frame_count)
                 self.sidebar.set_recording(payload["metadata"], payload["details"])
                 self.seek(0)
             elif kind == "frame":
@@ -311,16 +350,52 @@ class Viewer:
                 self._render_timeline()
             elif kind == "error":
                 self._error = payload
+                self._stop_playback()
                 self.sidebar.show_error(payload)
                 self._render_status()
+        self._render_loading()
         self.root.after(30, self._poll)
 
+    def _render_loading(self) -> None:
+        pending = self.source is not None and (
+            self.timestamps is None or self.frame is None or self.frame.index != self.target
+        )
+        if not pending or self._error is not None:
+            self._loading_since = None
+            self._loading_label.place_forget()
+            return
+        now = time.monotonic()
+        if self._loading_since is None:
+            self._loading_since = now
+        elapsed = now - self._loading_since
+        dots = "." * (int(elapsed * 3) % 3 + 1)
+        if self.timestamps is None:
+            text = f"Opening recording{dots}  {elapsed:.1f} s"
+        else:
+            text = f"Loading frame {self.target + 1}/{self.frame_count}{dots}  {elapsed:.1f} s"
+            if self.frame is not None:
+                text += f"\nStill showing frame {self.frame.index + 1}"
+                if self._playing:
+                    lag = abs(
+                        int(self.timestamps[self.target]) - self.frame.timestamp_ns
+                    ) / 1e9
+                    text += f" · Playback buffering ({lag:.2f} s behind)"
+        self._loading_label.configure(text=text)
+        self._loading_label.place(relx=0.5, y=12, anchor="n")
+        self._loading_label.lift()
+
     def _on_close(self) -> None:
+        if self.export.active and not messagebox.askyesno(
+            "Cancel export?", "Cancel the running export and close? Partial files will remain.",
+            parent=self.root,
+        ):
+            return
         self._stop_playback()
         if self.source is not None:
             self.source.close()
         self.sidebar.close()
         self.yolo.close()
+        self.export.close()
         self.root.destroy()
 
     # -- image view ----------------------------------------------------------
@@ -509,6 +584,21 @@ class Viewer:
                         fill=BUFFERED, outline="")
                     start = px
                 previous = px
+        if self._export_mode.get() and self.export.frame_count:
+            left, right = x_of(self.export.start), x_of(self.export.end)
+            c.create_rectangle(
+                left, TRACK_TOP - 2, max(left + 2, right), TRACK_BOTTOM + 2,
+                outline="#efb44b", width=2, tags="export-range",
+            )
+            for px, label in ((left, "IN"), (right, "OUT")):
+                c.create_line(
+                    px, TRACK_TOP - 2, px, TIMELINE_HEIGHT,
+                    fill="#efb44b", width=2, tags="export-range",
+                )
+                c.create_text(
+                    px, TRACK_BOTTOM + 7, text=label, anchor="w" if label == "IN" else "e",
+                    fill="#efb44b", font=("TkDefaultFont", 8), tags="export-range",
+                )
         x = x_of(self.target)
         c.create_line(x, 4, x, TIMELINE_HEIGHT - 4, fill=PLAYHEAD, width=2)
         duration_ms = (last - first) // 10**6

@@ -85,6 +85,12 @@ Models can alternatively be selected with **Load YOLO…** in the UI. See the
 [viewer documentation](viewer/README.md#optional-yolo-detection-and-segmentation)
 for supported models, optional dependencies, and licensing notes.
 
+The viewer's **Export mode** selects an inclusive start/end frame range on
+the timeline and exports PNG/JPEG sequences with camera selection, compression,
+destination chooser, progress, ETA, and cancellation. Every image is mapped to
+its exact recording timestamp in `frames.csv`. See
+[frame sequence export](viewer/README.md#exporting-frame-sequences).
+
 To export the same range as separate left/right PNG images:
 
 ```sh
@@ -95,7 +101,7 @@ Use `--image-format jpeg` for JPEG, or `--stereo side_by_side`, `left`, or `righ
 to choose another layout. Omit `--duration` to read through the end of the file.
 Time-range and image options apply only to `--mode images`.
 
-The output directory contains images named by their original frame indices and
+The output directory contains images named `{serial}_{unix_ms}_{left|right|side-by-side}` and
 `frames.csv` with columns `filename,index,timestamp_ns,timestamp_ms,camera`.
 `timestamp_ns` is the exact integer Unix timestamp from the recording, verified
 against the final `svo_footer` message. `timestamp_ms` is an exact decimal string
